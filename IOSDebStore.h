@@ -20,6 +20,8 @@ extern NSString *const IOSDebDefaultEndpoint;
 @property (nonatomic, assign) BOOL confirmBeforeRun;
 @property (nonatomic, assign) BOOL debugLogging;
 @property (nonatomic, assign) BOOL enabled;
+@property (nonatomic, assign) BOOL autoLearnLexiconEnabled;   // default YES
+@property (nonatomic, assign) NSInteger quizPromoteThreshold;  // default 2 (2, 3, or 0=manual)
 /// Opt-in switch for the destructive half of ios-mcp (shell, file writes,
 /// package install/uninstall). Off by default: these can break the device,
 /// so the user has to ask for them explicitly.

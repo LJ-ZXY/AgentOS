@@ -19,6 +19,17 @@ static NSArray<NSString *> *IOSDebSkillStrings(id value) {
 
 @implementation IOSDebSkill
 
+- (void)setDomainTag:(NSString *)domainTag {
+    NSString *tag = [domainTag isKindOfClass:[NSString class]] ? domainTag : @"";
+    tag = [tag stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (tag.length > 20) {
+        NSRange safe = [tag rangeOfComposedCharacterSequenceAtIndex:19];
+        NSUInteger end = MIN(tag.length, safe.location + safe.length);
+        tag = (end <= 20) ? [tag substringToIndex:end] : [tag substringToIndex:safe.location];
+    }
+    _domainTag = [tag copy];
+}
+
 + (instancetype)fromDictionary:(NSDictionary *)dict {
     IOSDebSkill *s = [[IOSDebSkill alloc] init];
     s.skillID = IOSDebSkillString(dict[@"id"]);
@@ -37,8 +48,31 @@ static NSArray<NSString *> *IOSDebSkillStrings(id value) {
     s.runCount = [dict[@"runCount"] integerValue];
     s.successCount = [dict[@"successCount"] integerValue];
     s.updatedAt = [dict[@"updatedAt"] doubleValue];
+    NSInteger lp = [dict[@"lexiconPolicy"] integerValue];
+    if (lp < 0 || lp > 2) lp = 0;
+    s.lexiconPolicy = (IOSDebSkillLexiconPolicy)lp;
+    s.domainTag = IOSDebSkillString(dict[@"domainTag"]);
     if (s.version < 1) s.version = 1;
     return s;
+}
+
+- (BOOL)effectiveAutoLearnWithGlobalEnabled:(BOOL)globalEnabled {
+    switch (self.lexiconPolicy) {
+        case IOSDebSkillLexiconForceOn: return YES;
+        case IOSDebSkillLexiconForceOff: return NO;
+        case IOSDebSkillLexiconFollowGlobal:
+        default: return globalEnabled;
+    }
+}
+
+- (NSString *)lexiconPolicyDisplaySummaryWithGlobalEnabled:(BOOL)globalEnabled {
+    BOOL on = [self effectiveAutoLearnWithGlobalEnabled:globalEnabled];
+    NSString *mode = (self.lexiconPolicy == IOSDebSkillLexiconFollowGlobal)
+        ? (globalEnabled ? @"跟随全局(开)" : @"跟随全局(关)")
+        : (self.lexiconPolicy == IOSDebSkillLexiconForceOn ? @"单独开启" : @"单独关闭");
+    if (!on) return [NSString stringWithFormat:@"自动补词：%@", mode];
+    NSString *tag = self.domainTag.length ? self.domainTag : @"未分类";
+    return [NSString stringWithFormat:@"自动补词：%@ · %@", mode, tag];
 }
 
 - (NSDictionary *)dictionaryValue {
@@ -59,6 +93,8 @@ static NSArray<NSString *> *IOSDebSkillStrings(id value) {
         @"runCount": @(self.runCount),
         @"successCount": @(self.successCount),
         @"updatedAt": @(self.updatedAt),
+        @"lexiconPolicy": @(self.lexiconPolicy),
+        @"domainTag": self.domainTag ?: @"",
     };
 }
 

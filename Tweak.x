@@ -5,6 +5,7 @@
 #import "IOSDebSkill.h"
 #import "IOSDebMCPClient.h"
 #import "IOSDebStore.h"
+#import "IOSDebLexiconStore.h"
 #import "IOSDebLog.h"
 
 /// ios-deb: floating AI panel that drives the official ios-mcp service.
@@ -82,9 +83,13 @@ static void IOSDebControlCallback(CFNotificationCenterRef center, void *observer
     } else if ([n hasSuffix:@"/reload"]) {
         [[IOSDebStore shared] reload];
         [[IOSDebSkillStore shared] reload];
+        [[IOSDebLexiconStore shared] reloadForce];
         [[IOSDebMCPClient shared] setEndpoint:[IOSDebStore shared].endpoint];
         [[IOSDebMCPClient shared] invalidateSession];
         IOSDebLog(@"[control] configuration reloaded");
+    } else if ([n isEqualToString:IOSDebLexiconUpdatedNotification]) {
+        [[IOSDebLexiconStore shared] reloadForce];
+        IOSDebLog(@"[control] dynamic lexicon reloaded (r%ld)", (long)[IOSDebLexiconStore shared].revision);
     }
 }
 
@@ -94,6 +99,7 @@ static void IOSDebRegisterControlNotifications(void) {
         CFSTR("com.witchan.ios-deb.control/show"),
         CFSTR("com.witchan.ios-deb.control/hide"),
         CFSTR("com.witchan.ios-deb.control/reload"),
+        (__bridge CFStringRef)IOSDebLexiconUpdatedNotification,
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         CFNotificationCenterAddObserver(c, NULL, IOSDebControlCallback, names[i],

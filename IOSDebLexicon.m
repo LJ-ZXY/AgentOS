@@ -1,5 +1,6 @@
 #import "IOSDebLexicon.h"
 #import "IOSDebLog.h"
+#import "IOSDebVersion.h"
 #import <float.h>
 #import <math.h>
 
@@ -24,6 +25,7 @@
     NSDictionary<NSString *, NSString *> *_lemmas;
     BOOL _loaded;
     dispatch_queue_t _queue;
+    IOSDebLexiconStore *_lexiconStore;
 }
 
 + (BOOL)isNextButtonText:(NSString *)text {
@@ -71,6 +73,20 @@ static NSString *IOSDebResolveLexiconPath(void) {
     return candidates.firstObject;
 }
 
+- (IOSDebLexiconStore *)lexiconStore {
+    if (!_lexiconStore) {
+        _lexiconStore = [IOSDebLexiconStore shared];
+    }
+    return _lexiconStore;
+}
+
+- (void)setLexiconStore:(IOSDebLexiconStore *)store {
+    _lexiconStore = store;
+    if (_words.count > 0 && store) {
+        [store attachBaseWords:_words];
+    }
+}
+
 - (BOOL)loadFromFile:(NSString *)path {
     if (!path.length) return NO;
     NSData *data = [NSData dataWithContentsOfFile:path];
@@ -85,12 +101,17 @@ static NSString *IOSDebResolveLexiconPath(void) {
         return NO;
     }
     __block BOOL loaded = NO;
+    __block NSDictionary *loadedWords = nil;
     dispatch_sync(_queue, ^{
         self->_words = json[@"words"];
         self->_lemmas = json[@"lemmas"];
         self->_loaded = (self->_words.count > 0);
         loaded = self->_loaded;
+        loadedWords = self->_words;
     });
+    if (loadedWords.count > 0) {
+        [self.lexiconStore reconcileArchiveWithBaseWords:loadedWords baseVersion:AGENTOS_VERSION];
+    }
     IOSDebLog(@"[lexicon] loaded %lu words, %lu lemmas from %@",
               (unsigned long)self->_words.count, (unsigned long)self->_lemmas.count, path);
     return loaded;
@@ -114,6 +135,7 @@ static NSString *IOSDebResolveLexiconPath(void) {
         self->_words = json[@"words"];
         self->_lemmas = json[@"lemmas"];
         self->_loaded = (self->_words.count > 0);
+        NSDictionary *wordsCopy = self->_words;
         IOSDebLog(@"[lexicon] loaded %lu words, %lu lemmas from %@",
                   (unsigned long)self->_words.count, (unsigned long)self->_lemmas.count, path);
 
@@ -121,6 +143,11 @@ static NSString *IOSDebResolveLexiconPath(void) {
         NSString *mediaCopy = @"/var/mobile/Media/ios-deb/lexicon_en_zh_15k.json";
         if (![[NSFileManager defaultManager] fileExistsAtPath:mediaCopy]) {
             [data writeToFile:mediaCopy atomically:YES];
+        }
+        if (wordsCopy.count > 0) {
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+                [self.lexiconStore reconcileArchiveWithBaseWords:wordsCopy baseVersion:AGENTOS_VERSION];
+            });
         }
     });
 }
@@ -199,10 +226,17 @@ static NSString *IOSDebResolveLexiconPath(void) {
 }
 
 - (nullable NSArray<NSString *> *)lookupMeaningsForWord:(NSString *)word {
+    return [self lookupMeaningsForWord:word direction:@"en2zh"];
+}
+
+- (nullable NSArray<NSString *> *)lookupMeaningsForWord:(NSString *)word direction:(NSString *)direction {
     NSString *clean = [self cleanEnglishWord:word];
     if (!clean.length) return nil;
 
-    __block NSArray<NSString *> *meanings = nil;
+    IOSDebLexiconStore *store = [self lexiconStore];
+    NSArray<NSString *> *dynMeanings = [store effectiveDynamicMeaningsForWord:clean direction:direction];
+
+    __block NSArray<NSString *> *baseMeanings = nil;
     dispatch_sync(_queue, ^{
         NSDictionary *dict = self->_words[clean];
         if (!dict) {
@@ -210,26 +244,41 @@ static NSString *IOSDebResolveLexiconPath(void) {
             if (lemma.length) dict = self->_words[lemma];
         }
         if (dict[@"m"] && [dict[@"m"] isKindOfClass:[NSArray class]]) {
-            meanings = dict[@"m"];
+            baseMeanings = dict[@"m"];
         }
     });
-    if (!meanings) {
+    if (!baseMeanings) {
         NSString *lemma = [self lemmatizeWord:clean];
         if (lemma.length && ![lemma isEqualToString:clean]) {
             dispatch_sync(_queue, ^{
                 NSDictionary *dict = self->_words[lemma];
                 if (dict[@"m"] && [dict[@"m"] isKindOfClass:[NSArray class]]) {
-                    meanings = dict[@"m"];
+                    baseMeanings = dict[@"m"];
                 }
             });
         }
     }
-    return meanings;
+
+    NSMutableArray<NSString *> *merged = [NSMutableArray array];
+    for (NSString *dm in dynMeanings) {
+        if (dm.length && ![merged containsObject:dm]) [merged addObject:dm];
+    }
+    for (NSString *bm in baseMeanings) {
+        if (![bm isKindOfClass:NSString.class] || !bm.length) continue;
+        if ([store isBlockedWord:clean direction:direction meaning:bm]) continue;
+        if (![merged containsObject:bm]) [merged addObject:bm];
+    }
+    return merged.count > 0 ? merged : nil;
 }
 
 - (nullable NSString *)compactTranslationForWord:(NSString *)word {
     NSString *clean = [self cleanEnglishWord:word];
     if (!clean.length) return nil;
+    IOSDebLexiconStore *store = [self lexiconStore];
+    NSArray<NSString *> *dyn = [store effectiveDynamicMeaningsForWord:clean direction:@"en2zh"];
+    if (dyn.count > 0) {
+        return dyn.firstObject;
+    }
     __block NSString *t = nil;
     dispatch_sync(_queue, ^{
         NSDictionary *dict = self->_words[clean];
@@ -330,9 +379,9 @@ static NSArray<NSString *> *IOSDebChineseClauses(NSString *prompt) {
         if (!cleanM.length) continue;
         if ([cleanOpt isEqualToString:cleanM]) return 1.0;
 
-        if ([cleanOpt containsString:cleanM]) {
+        if (cleanM.length >= 2 && [cleanOpt containsString:cleanM]) {
             best = MAX(best, 0.94);
-        } else if ([cleanM containsString:cleanOpt]) {
+        } else if (cleanOpt.length >= 2 && [cleanM containsString:cleanOpt]) {
             best = MAX(best, 0.90);
         } else {
             NSSet<NSString *> *mChars = IOSDebMeaningChars(cleanM);
@@ -596,6 +645,37 @@ static NSSet *IOSDebIgnoredQuizTexts(void) {
     return extracted;
 }
 
+static BOOL IOSDebIsPartOfSpeechOrMetaTag(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || !text.length) return NO;
+    NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return ([t rangeOfString:@"^(?:n|v|vt|vi|adj|adv|prep|conj|pron|art|num|int|aux|pl|abbr|phr)\\.$"
+                     options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound);
+}
+
+static BOOL IOSDebIsNonOptionEnglishSentence(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || !text.length) return YES;
+    NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!t.length) return YES;
+    if ([IOSDebIsPartOfSpeechOrMetaTag(t) ? @YES : @NO boolValue]) return YES;
+    if ([t hasSuffix:@"!"] || [t hasSuffix:@"?"] || [t hasSuffix:@"。"] ||
+        [t hasSuffix:@"！"] || [t hasSuffix:@"？"]) {
+        return YES;
+    }
+    if ([t hasSuffix:@"."]) {
+        NSArray<NSString *> *tokens = [[t componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+            filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+        if (tokens.count >= 2) {
+            NSString *lastTok = tokens.lastObject;
+            NSString *stem = lastTok.length > 1 ? [lastTok substringToIndex:lastTok.length - 1] : @"";
+            BOOL isAbbrev = ([stem rangeOfString:@"."].location != NSNotFound) ||
+                ([lastTok rangeOfString:@"^(?:etc|inc|ltd|corp|dept|co|vol|no|vs|dr|mr|ms|mrs|prof)\\.$"
+                                options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound);
+            if (!isAbbrev) return YES;
+        }
+    }
+    return NO;
+}
+
 static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, double leftTol, double centerTol) {
     if (items.count != 4) return NO;
     double minX = DBL_MAX, maxX = -DBL_MAX;
@@ -613,6 +693,100 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
         minCX = MIN(minCX, cx); maxCX = MAX(maxCX, cx);
     }
     return ((maxX - minX) <= leftTol) || ((maxCX - minCX) <= centerTol);
+}
+
+static double IOSDebScoreAlignedOptionSlice(NSArray<NSDictionary *> *slice,
+                                           NSSet<NSValue *> * _Nullable pureChineseSet) {
+    if (!IOSDebElementsAreAlignedOptions(slice, 48.0, 68.0)) return -1e9;
+
+    double cy[4];
+    double xArr[4];
+    double cxArr[4];
+    double minY = DBL_MAX, maxY = -DBL_MAX;
+    for (NSUInteger i = 0; i < 4; i++) {
+        NSDictionary *r = slice[i][@"rect"];
+        double x = [r[@"x"] doubleValue];
+        double y = [r[@"y"] doubleValue];
+        double w = [r[@"width"] doubleValue];
+        double h = [r[@"height"] doubleValue];
+        cy[i] = y + h / 2.0;
+        xArr[i] = x;
+        cxArr[i] = x + w / 2.0;
+        minY = MIN(minY, y);
+        maxY = MAX(maxY, y);
+    }
+
+    double g0 = cy[1] - cy[0], g1 = cy[2] - cy[1], g2 = cy[3] - cy[2];
+    double minG = MIN(g0, MIN(g1, g2));
+    double maxG = MAX(g0, MAX(g1, g2));
+    if (minG < 18.0 || maxG > 220.0) return -1e9;
+
+    double minX = xArr[0], maxX = xArr[0], minCX = cxArr[0], maxCX = cxArr[0];
+    for (NSUInteger i = 1; i < 4; i++) {
+        minX = MIN(minX, xArr[i]); maxX = MAX(maxX, xArr[i]);
+        minCX = MIN(minCX, cxArr[i]); maxCX = MAX(maxCX, cxArr[i]);
+    }
+
+    double score = 0.0;
+    if (pureChineseSet != nil) {
+        NSUInteger zhCount = 0;
+        BOOL hasProseLikeEnglish = NO;
+        for (NSDictionary *el in slice) {
+            if ([pureChineseSet containsObject:[NSValue valueWithNonretainedObject:el]]) {
+                zhCount++;
+            } else {
+                NSString *t = [el[@"text"] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (IOSDebIsNonOptionEnglishSentence(t)) hasProseLikeEnglish = YES;
+                NSArray *toks = [[t componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                    filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+                if (toks.count >= 4) hasProseLikeEnglish = YES;
+            }
+        }
+        if (zhCount == 0) return -1e9;
+        score += (zhCount == 4) ? 220.0 : (double)zhCount * 35.0;
+        if (hasProseLikeEnglish) score -= 180.0;
+    }
+
+    double spread = maxG - minG;
+    double ratio = maxG / MAX(1.0, minG);
+    if (spread <= 12.0) {
+        score += 80.0;
+    } else if (spread <= 26.0) {
+        score += 45.0;
+    } else if (spread <= 40.0 && ratio <= 1.75) {
+        score += 15.0;
+    } else {
+        score -= 90.0;
+    }
+
+    double horizSpan = MIN(maxX - minX, maxCX - minCX);
+    if (horizSpan <= 12.0) score += 35.0;
+    else if (horizSpan <= 30.0) score += 18.0;
+
+    double avgY = (cy[0] + cy[1] + cy[2] + cy[3]) / 4.0;
+    score += 0.03 * avgY;
+    return score;
+}
+
+static NSArray<NSDictionary *> * _Nullable IOSDebSelectBestAligned4OptionSlice(
+    NSArray<NSDictionary *> *sortedCandidates,
+    NSSet<NSValue *> * _Nullable pureChineseSet,
+    double minScore,
+    double *outScore)
+{
+    if (sortedCandidates.count < 4) return nil;
+    double bestScore = -1e9;
+    NSArray<NSDictionary *> *bestSlice = nil;
+    for (NSUInteger i = 0; i + 3 < sortedCandidates.count; i++) {
+        NSArray<NSDictionary *> *slice = [sortedCandidates subarrayWithRange:NSMakeRange(i, 4)];
+        double sc = IOSDebScoreAlignedOptionSlice(slice, pureChineseSet);
+        if (sc > bestScore) {
+            bestScore = sc;
+            bestSlice = slice;
+        }
+    }
+    if (outScore) *outScore = bestScore;
+    return (bestSlice && bestScore >= minScore) ? bestSlice : nil;
 }
 
 - (nullable IOSDebBypassMatch *)evaluateWordMeaningMatchOnElements:(NSArray<NSDictionary *> *)elements {
@@ -742,13 +916,8 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
 
         NSRange enRange = [cleanTrim rangeOfString:@"^[a-zA-Z0-9\\s/'’().&+,:_#%@=~（）-]+$" options:NSRegularExpressionSearch];
         BOOL hasLetter = [cleanTrim rangeOfString:@"[a-zA-Z]" options:NSRegularExpressionSearch].location != NSNotFound;
-        BOOL endsWithPunct = [cleanTrim hasSuffix:@"!"] || [cleanTrim hasSuffix:@"?"] || [cleanTrim hasSuffix:@"。"];
-        if (!endsWithPunct && [cleanTrim hasSuffix:@"."]) {
-            NSUInteger words = [[cleanTrim componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
-                filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]].count;
-            endsWithPunct = (words >= 4);
-        }
-        if (enRange.location != NSNotFound && hasLetter && !endsWithPunct && cy < targetEnd && cleanTrim.length <= 80) {
+        BOOL isNonOptionSentence = IOSDebIsNonOptionEnglishSentence(cleanTrim);
+        if (enRange.location != NSNotFound && hasLetter && !isNonOptionSentence && cy < targetEnd && cleanTrim.length <= 80) {
             [englishOptionPool addObject:el];
             if (cleanTrim.length >= 2 && cleanTrim.length <= 45) {
                 [wordCandidates addObject:el];
@@ -776,21 +945,33 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
     }
 
     if (!zhPromptEl && englishOptionPool.count >= 4 && chineseCandidates.count > 0) {
-        // Implicit ZH->EN fallback: pick lowest Chinese text sitting strictly above the vertical block of English options.
+        // Implicit ZH->EN fallback: pick lowest Chinese text sitting strictly above the vertical block of English options,
+        // ONLY when the Chinese candidates below do not themselves already form a 4-option EN->ZH choice stack.
         NSArray<NSDictionary *> *sortedEn = [englishOptionPool sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             double ay = [a[@"rect"][@"y"] doubleValue], by = [b[@"rect"][@"y"] doubleValue];
             return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
         }];
         double firstOptY = [sortedEn.firstObject[@"rect"][@"y"] doubleValue];
-        double bestPromptY = -DBL_MAX;
+        NSMutableArray<NSDictionary *> *zhBelowFirstEn = [NSMutableArray array];
         for (NSDictionary *cel in chineseCandidates) {
-            NSDictionary *cr = cel[@"rect"];
-            double cBottom = [cr[@"y"] doubleValue] + [cr[@"height"] doubleValue];
-            NSString *ct = [cel[@"text"] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (cBottom <= firstOptY + 4.0 && ct.length <= 40 && [cr[@"y"] doubleValue] > bestPromptY) {
-                bestPromptY = [cr[@"y"] doubleValue];
-                zhPromptEl = cel;
-                zhPromptCue = ct;
+            if ([cel[@"rect"][@"y"] doubleValue] > firstOptY) [zhBelowFirstEn addObject:cel];
+        }
+        [zhBelowFirstEn sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double ay = [a[@"rect"][@"y"] doubleValue], by = [b[@"rect"][@"y"] doubleValue];
+            return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
+        }];
+        BOOL hasEn2ZhOptionsBelow = (IOSDebSelectBestAligned4OptionSlice(zhBelowFirstEn, nil, 0.0, NULL) != nil);
+        if (!hasEn2ZhOptionsBelow) {
+            double bestPromptY = -DBL_MAX;
+            for (NSDictionary *cel in chineseCandidates) {
+                NSDictionary *cr = cel[@"rect"];
+                double cBottom = [cr[@"y"] doubleValue] + [cr[@"height"] doubleValue];
+                NSString *ct = [cel[@"text"] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (cBottom <= firstOptY + 4.0 && ct.length <= 40 && [cr[@"y"] doubleValue] > bestPromptY) {
+                    bestPromptY = [cr[@"y"] doubleValue];
+                    zhPromptEl = cel;
+                    zhPromptCue = ct;
+                }
             }
         }
     }
@@ -826,17 +1007,11 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
             [zhEnEls addObject:el];
         }
 
-        // If >4 English texts exist below prompt, find the unique contiguous 4-option aligned block if available.
+        // If >4 English texts exist below prompt, pick the cleanest pitch-aligned 4-option block.
         if (zhEnEls.count > 4) {
-            NSMutableArray<NSArray<NSDictionary *> *> *alignedBlocks = [NSMutableArray array];
-            for (NSUInteger i = 0; i + 3 < zhEnEls.count; i++) {
-                NSArray<NSDictionary *> *slice = [zhEnEls subarrayWithRange:NSMakeRange(i, 4)];
-                if (IOSDebElementsAreAlignedOptions(slice, 45.0, 65.0)) {
-                    [alignedBlocks addObject:slice];
-                }
-            }
-            if (alignedBlocks.count == 1) {
-                [zhEnEls setArray:alignedBlocks.firstObject];
+            NSArray<NSDictionary *> *bestZhEn = IOSDebSelectBestAligned4OptionSlice(zhEnEls, nil, 0.0, NULL);
+            if (bestZhEn.count == 4) {
+                [zhEnEls setArray:bestZhEn];
                 [zhEnOpts removeAllObjects];
                 for (NSDictionary *el in zhEnEls) {
                     [zhEnOpts addObject:[el[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
@@ -914,79 +1089,125 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
     observation.pronunciationCandidates = [confirmedPhonetics copy];
     observation.phase = resultPage ? IOSDebQuizPageResult : words.count ? IOSDebQuizPageTransition : IOSDebQuizPageOther;
 
-    BOOL (^isValidAlignedBlock)(NSArray<NSDictionary *> *) = ^BOOL(NSArray<NSDictionary *> *slice) {
-        if (!IOSDebElementsAreAlignedOptions(slice, 45.0, 65.0)) return NO;
-        for (NSUInteger j = 1; j < slice.count; j++) {
-            NSDictionary *pr = slice[j - 1][@"rect"];
-            NSDictionary *cr = slice[j][@"rect"];
-            if ([pr[@"y"] doubleValue] + [pr[@"height"] doubleValue] > [cr[@"y"] doubleValue] + 2.0) {
-                return NO;
-            }
-        }
-        return YES;
-    };
-
     NSDictionary *bestWordEl = nil;
     NSArray<NSDictionary *> *resolvedEnZhBlock = nil;
-    if (wordCandidates.count == 1) {
-        bestWordEl = wordCandidates.firstObject;
-    } else if (!zhPromptEl && wordCandidates.count > 1 && chineseCandidates.count >= 1) {
-        // Recover EN -> ZH screens where 1+ option cards are pure English acronyms (e.g. "CAN FD")
-        // sitting cleanly inside the aligned 4-option block below the topmost target word.
+    if (wordCandidates.count >= 1 && chineseCandidates.count >= 1) {
         NSArray<NSDictionary *> *sortedWords = [wordCandidates sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             double ay = [a[@"rect"][@"y"] doubleValue], by = [b[@"rect"][@"y"] doubleValue];
             return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
         }];
-        NSDictionary *topEl = sortedWords.firstObject;
-        NSDictionary *topRect = topEl[@"rect"];
-        double topBottom = [topRect[@"y"] doubleValue] + [topRect[@"height"] doubleValue];
-        double topCenter = [topRect[@"x"] doubleValue] + [topRect[@"width"] doubleValue] / 2.0;
         double optLimitY = answerEnd;
         for (NSDictionary *el in elements) {
             NSString *text = el[@"text"];
             NSDictionary *r = el[@"rect"];
             if (r && ([IOSDebLexicon isNextButtonText:text] || ([text isKindOfClass:NSString.class] && [text containsString:@"上一题"]))) {
-                if ([r[@"y"] doubleValue] >= topBottom) optLimitY = MIN(optLimitY, [r[@"y"] doubleValue]);
+                if ([r[@"y"] doubleValue] > 120.0) optLimitY = MIN(optLimitY, [r[@"y"] doubleValue]);
             }
         }
-        NSMutableArray<NSDictionary *> *mixedPool = [NSMutableArray array];
-        NSMutableArray<NSString *> *seenPoolTexts = [NSMutableArray array];
-        for (NSArray<NSDictionary *> *src in @[chineseCandidates, englishOptionPool]) {
-            for (NSDictionary *el in src) {
-                if (el == topEl) continue;
-                NSDictionary *r = el[@"rect"];
-                double y = [r[@"y"] doubleValue];
-                double center = [r[@"x"] doubleValue] + [r[@"width"] doubleValue] / 2.0;
-                if (y < topBottom || y >= optLimitY || fabs(center - topCenter) > 60.0) continue;
-                NSString *txt = [el[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-                if (!txt.length || [seenPoolTexts containsObject:txt]) continue;
-                [seenPoolTexts addObject:txt];
-                [mixedPool addObject:el];
-            }
+
+        // First collect pure-Chinese set for identity scoring
+        NSMutableSet<NSValue *> *pureChineseSet = [NSMutableSet set];
+        for (NSDictionary *cel in chineseCandidates) {
+            [pureChineseSet addObject:[NSValue valueWithNonretainedObject:cel]];
         }
-        NSArray<NSDictionary *> *sortedMixed = [mixedPool sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            double ay = [a[@"rect"][@"y"] doubleValue], by = [b[@"rect"][@"y"] doubleValue];
-            return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
-        }];
-        NSMutableArray<NSArray<NSDictionary *> *> *validBlocks = [NSMutableArray array];
-        for (NSUInteger i = 0; i + 3 < sortedMixed.count; i++) {
-            NSArray<NSDictionary *> *slice = [sortedMixed subarrayWithRange:NSMakeRange(i, 4)];
-            if (!isValidAlignedBlock(slice)) continue;
-            BOOL hasChinese = NO;
+
+        // Helper: find best 4-option aligned block strictly below topWordBottom
+        // Priority 1: Pure Chinese 4-option aligned block (immune to stray English hints/sentences above!)
+        // Priority 2: Mixed Chinese + English acronym 4-option aligned block (e.g. CAN FD)
+        NSDictionary *chosenHead = nil;
+        NSArray<NSDictionary *> *chosenSlice = nil;
+        double bestHeadScore = -1e9;
+
+        for (NSDictionary *candHead in sortedWords) {
+            NSDictionary *hr = candHead[@"rect"];
+            double hY = [hr[@"y"] doubleValue];
+            double hH = [hr[@"height"] doubleValue];
+            double hBottom = hY + hH;
+            double hCenter = [hr[@"x"] doubleValue] + [hr[@"width"] doubleValue] / 2.0;
+
+            NSMutableArray<NSDictionary *> *zhBelow = [NSMutableArray array];
+            NSMutableArray<NSString *> *seenZh = [NSMutableArray array];
+            NSArray<NSDictionary *> *sortedZhAll = [chineseCandidates sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                double ay = [a[@"rect"][@"y"] doubleValue], by = [b[@"rect"][@"y"] doubleValue];
+                return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
+            }];
+            for (NSDictionary *cel in sortedZhAll) {
+                NSDictionary *cr = cel[@"rect"];
+                double cy = [cr[@"y"] doubleValue];
+                double cCenter = [cr[@"x"] doubleValue] + [cr[@"width"] doubleValue] / 2.0;
+                if (cy < hBottom - 2.0 || cy >= optLimitY || fabs(cCenter - hCenter) > 140.0) continue;
+                NSString *txt = [cel[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                if (!txt.length || [seenZh containsObject:txt]) continue;
+                [seenZh addObject:txt];
+                [zhBelow addObject:cel];
+            }
+
+            double sliceScore = -1e9;
+            NSArray<NSDictionary *> *slice = IOSDebSelectBestAligned4OptionSlice(zhBelow, pureChineseSet, 180.0, &sliceScore);
+            if (!slice) {
+                // Mixed pool fallback for decks containing English acronym choices (e.g. CAN FD)
+                NSMutableArray<NSDictionary *> *mixedPool = [NSMutableArray array];
+                NSMutableArray<NSString *> *seenPoolTexts = [NSMutableArray array];
+                for (NSArray<NSDictionary *> *src in @[chineseCandidates, englishOptionPool]) {
+                    for (NSDictionary *el in src) {
+                        if (el == candHead) continue;
+                        NSDictionary *r = el[@"rect"];
+                        double y = [r[@"y"] doubleValue];
+                        double center = [r[@"x"] doubleValue] + [r[@"width"] doubleValue] / 2.0;
+                        if (y < hBottom - 2.0 || y >= optLimitY || fabs(center - hCenter) > 140.0) continue;
+                        NSString *txt = [el[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                        if (!txt.length || [seenPoolTexts containsObject:txt]) continue;
+                        [seenPoolTexts addObject:txt];
+                        [mixedPool addObject:el];
+                    }
+                }
+                NSArray<NSDictionary *> *sortedMixed = [mixedPool sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                    double ay = [a[@"rect"][@"y"] doubleValue], by = [b[@"rect"][@"y"] doubleValue];
+                    return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
+                }];
+                slice = IOSDebSelectBestAligned4OptionSlice(sortedMixed, pureChineseSet, 120.0, &sliceScore);
+            }
+            if (!slice) continue;
+
+            // Compute headword confidence when multiple English candidates exist above slice[0]
+            double sliceCenterX = 0;
             for (NSDictionary *sel in slice) {
-                if ([chineseCandidates containsObject:sel]) { hasChinese = YES; break; }
+                NSDictionary *sr = sel[@"rect"];
+                sliceCenterX += [sr[@"x"] doubleValue] + [sr[@"width"] doubleValue] / 2.0;
             }
-            if (!hasChinese) continue;
-            BOOL allExtraWordsInSlice = YES;
-            for (NSUInteger w = 1; w < sortedWords.count; w++) {
-                if (![slice containsObject:sortedWords[w]]) { allExtraWordsInSlice = NO; break; }
+            sliceCenterX /= 4.0;
+            double firstOptY = [slice.firstObject[@"rect"][@"y"] doubleValue];
+
+            double headScore = sliceScore;
+            if (fabs(hCenter - sliceCenterX) <= 65.0) headScore += 50.0;
+            if (hH >= 24.0) headScore += 40.0;
+            if (hY < 140.0 && hH < 22.0) headScore -= 40.0;
+            // Direct phonetic transcription underneath strongly identifies true headword
+            for (NSDictionary *pel in pronunciationTemp ?: @[]) {
+                double pY = [pel[@"rect"][@"y"] doubleValue];
+                if (pY >= hBottom - 2.0 && pY <= MIN(firstOptY, hBottom + 70.0)) {
+                    headScore += 80.0;
+                    break;
+                }
             }
-            if (allExtraWordsInSlice) [validBlocks addObject:slice];
+            // Topmost valid headword tie-breaker
+            if (candHead == sortedWords.firstObject) headScore += 15.0;
+
+            if (headScore > bestHeadScore) {
+                bestHeadScore = headScore;
+                chosenHead = candHead;
+                chosenSlice = slice;
+            }
         }
-        if (validBlocks.count == 1) {
-            bestWordEl = topEl;
-            resolvedEnZhBlock = validBlocks.firstObject;
+
+        if (chosenHead && chosenSlice) {
+            bestWordEl = chosenHead;
+            resolvedEnZhBlock = chosenSlice;
+        } else if (sortedWords.count == 1) {
+            bestWordEl = sortedWords.firstObject;
         }
+    } else if (wordCandidates.count == 1) {
+        bestWordEl = wordCandidates.firstObject;
     }
 
     if (!bestWordEl) {
@@ -1023,7 +1244,7 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
         for (NSDictionary *el in chineseCandidates) {
             NSDictionary *r = el[@"rect"];
             double center = [r[@"x"] doubleValue] + [r[@"width"] doubleValue]/2;
-            if ([r[@"y"] doubleValue] < wordBottom || [r[@"y"] doubleValue] >= answerEnd || fabs(center - wordCenter) > 60) continue;
+            if ([r[@"y"] doubleValue] < wordBottom || [r[@"y"] doubleValue] >= answerEnd || fabs(center - wordCenter) > 140.0) continue;
             NSString *text = [el[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if ([optionTexts containsObject:text]) continue;
             [optionTexts addObject:text]; [optionElements addObject:el];
@@ -1034,13 +1255,9 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
             double ay = [a[@"rect"][@"y"] doubleValue], by = [b[@"rect"][@"y"] doubleValue];
             return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
         }];
-        NSMutableArray<NSArray<NSDictionary *> *> *alignedBlocks = [NSMutableArray array];
-        for (NSUInteger i = 0; i + 3 < sortedZh.count; i++) {
-            NSArray<NSDictionary *> *slice = [sortedZh subarrayWithRange:NSMakeRange(i, 4)];
-            if (isValidAlignedBlock(slice)) [alignedBlocks addObject:slice];
-        }
-        if (alignedBlocks.count == 1) {
-            [optionElements setArray:alignedBlocks.firstObject];
+        NSArray<NSDictionary *> *bestOptBlock = IOSDebSelectBestAligned4OptionSlice(sortedZh, nil, 0.0, NULL);
+        if (bestOptBlock.count == 4) {
+            [optionElements setArray:bestOptBlock];
             [optionTexts removeAllObjects];
             for (NSDictionary *el in optionElements) {
                 [optionTexts addObject:[el[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
@@ -1103,6 +1320,9 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
 - (NSDictionary *)decisionOnFingerprint:(IOSDebQuizFingerprint *)fp {
     if (!fp) return @{@"reason": @"答题页未识别", @"found": @NO};
 
+    IOSDebLexiconStore *store = [self lexiconStore];
+    [store reloadIfNeeded];
+
     if (fp.direction == IOSDebQuizDirectionChineseToEnglish) {
         NSString *prompt = fp.chinesePrompt.length ? fp.chinesePrompt : fp.englishWord;
         NSMutableArray *scores = [NSMutableArray array];
@@ -1112,13 +1332,14 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
         NSString *winner = @"";
 
         for (NSString *option in fp.optionTexts) {
-            NSArray *meanings = [self lookupMeaningsForWord:option] ?: @[];
+            NSArray *meanings = [self lookupMeaningsForWord:option direction:@"zh2en"] ?: @[];
             if (meanings.count > 0) {
                 foundAny = YES;
             } else {
                 [missingWords addObject:option];
             }
-            double score = [self scoreChinesePrompt:prompt againstMeanings:meanings];
+            BOOL isBlockedOpt = [store isBlockedWord:option direction:@"zh2en" meaning:prompt];
+            double score = isBlockedOpt ? 0.0 : [self scoreChinesePrompt:prompt againstMeanings:meanings];
             [scores addObject:@{@"option": option, @"score": @(score)}];
             if (score > top) { second = top; top = score; winner = option; }
             else if (score > second) second = score;
@@ -1143,15 +1364,17 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
                  @"missingWords": missingWords,
                  @"scores": scores,
                  @"winner": winner,
-                 @"score": @(top)};
+                 @"score": @(top),
+                 @"revision": @(store.revision)};
     }
 
-    NSArray *meanings = [self lookupMeaningsForWord:fp.englishWord] ?: @[];
+    NSArray *meanings = [self lookupMeaningsForWord:fp.englishWord direction:@"en2zh"] ?: @[];
     NSMutableArray *scores = [NSMutableArray array];
     double top = 0, second = 0;
     NSString *winner = @"";
     for (NSString *option in fp.optionTexts) {
-        double score = [self scoreOption:option againstMeanings:meanings];
+        BOOL isBlockedOpt = [store isBlockedWord:fp.englishWord direction:@"en2zh" meaning:option];
+        double score = isBlockedOpt ? 0.0 : [self scoreOption:option againstMeanings:meanings];
         [scores addObject:@{@"option": option, @"score": @(score)}];
         if (score > top) { second = top; top = score; winner = option; }
         else if (score > second) second = score;
@@ -1159,7 +1382,8 @@ static BOOL IOSDebElementsAreAlignedOptions(NSArray<NSDictionary *> *items, doub
     NSString *reason = !meanings.count ? @"词库缺词" : top < 0.75 ? @"选项未匹配" :
         (top - second < 0.15 && second != 0) ? @"候选分数接近" : @"本地命中";
     return @{@"reason": reason, @"found": @(meanings.count > 0), @"direction": @"en2zh",
-             @"meanings": meanings, @"scores": scores, @"winner": winner, @"score": @(top)};
+             @"meanings": meanings, @"scores": scores, @"winner": winner, @"score": @(top),
+             @"revision": @(store.revision)};
 }
 
 @end

@@ -26,6 +26,27 @@ fi
 
 mkdir -p "$ROOT_DIR/packages"
 
+if [ "${AGENTOS_SKIP_HARVEST:-0}" != "1" ] && command -v python3 >/dev/null 2>&1 && [ -f "$ROOT_DIR/scripts/harvest_device_lexicon.py" ]; then
+    echo "🌾 [M5] 检查在线 iPhone 动态词库以顺势合流..."
+    HARVEST_ARGS=()
+    if [ "${AGENTOS_HARVEST_AUTO:-1}" = "1" ]; then
+        HARVEST_ARGS+=(--auto-merge)
+    fi
+    if [ -n "${AGENTOS_TARGET_DEVICE:-}" ]; then
+        HARVEST_ARGS+=(--target-device "$AGENTOS_TARGET_DEVICE")
+    fi
+    set +e
+    python3 "$ROOT_DIR/scripts/harvest_device_lexicon.py" "${HARVEST_ARGS[@]}"
+    HARVEST_RC=$?
+    set -e
+    if [ "$HARVEST_RC" -eq 2 ]; then
+        echo "❌ 发现多台在线设备冲突，请设置 AGENTOS_TARGET_DEVICE 或 AGENTOS_SKIP_HARVEST=1 后重试。" >&2
+        exit 2
+    elif [ "$HARVEST_RC" -ne 0 ]; then
+        echo "⚠️ 词库自动收割异常 (rc=$HARVEST_RC)，继续常规打包流程"
+    fi
+fi
+
 if [[ "$ROOT_DIR" =~ [[:space:]] ]]; then
     STAGE_DIR="/tmp/theos_build_ios_deb"
     echo "⚠️ 检测到工程路径含空格，启用快速 staging 构建: $STAGE_DIR"

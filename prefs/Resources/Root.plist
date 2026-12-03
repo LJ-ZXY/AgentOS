@@ -176,6 +176,66 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>日常遇新词将自动记录入词库（含云端识图答题与全屏翻译）。关闭后仅手动开启自学习的特定技能仍会学习；在“词库管理”内支持转正、改义、黑名单屏蔽及导出。</string>
+			<key>label</key>
+			<string>词库与自学习</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.witchan.ios-deb.preferences.ai</string>
+			<key>key</key>
+			<string>autoLearnLexiconEnabled</string>
+			<key>label</key>
+			<string>日常自动补充新词</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<integer>2</integer>
+			<key>defaults</key>
+			<string>com.witchan.ios-deb.preferences.ai</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>quizPromoteThreshold</string>
+			<key>label</key>
+			<string>测验模式转正门槛</string>
+			<key>validTitles</key>
+			<array>
+				<string>连续 2 次一致</string>
+				<string>连续 3 次一致</string>
+				<string>仅手动转正</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>2</integer>
+				<integer>3</integer>
+				<integer>0</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>IOSDEBLexiconController</string>
+			<key>get</key>
+			<string>lexiconSummary:</string>
+			<key>isController</key>
+			<true/>
+			<key>key</key>
+			<string>lexiconManager</string>
+			<key>label</key>
+			<string>词库管理</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>日志默认在 /var/mobile/Media/ios-deb/ios-deb.log；该目录不可写时依次回退到 Preferences/ios-deb 与 /var/tmp/ios-deb</string>
 			<key>label</key>
 			<string>调试</string>
@@ -204,7 +264,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>当前安装版本：v2.1.6-beta.5。点击连接 GitHub 检查最新发布版本并一键自动提权安装。</string>
+			<string>当前安装版本：v2.1.7。点击连接 GitHub 检查最新发布版本并一键自动提权安装。</string>
 			<key>label</key>
 			<string>在线更新</string>
 		</dict>

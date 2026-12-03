@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import "IOSDebLexiconStore.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -80,8 +81,12 @@ typedef NS_ENUM(NSInteger, IOSDebQuizDirection) {
 - (void)preloadIfNeeded;
 - (BOOL)loadFromFile:(NSString *)path;
 
+- (IOSDebLexiconStore *)lexiconStore;
+- (void)setLexiconStore:(IOSDebLexiconStore *)store;
+
 /// 查询单个单词/短语的中文释义列表
 - (nullable NSArray<NSString *> *)lookupMeaningsForWord:(NSString *)word;
+- (nullable NSArray<NSString *> *)lookupMeaningsForWord:(NSString *)word direction:(NSString *)direction;
 
 /// 针对“看中文选英文”场景，评估中文题干与英文选项释义的语义匹配度
 - (double)scoreChinesePrompt:(NSString *)prompt againstMeanings:(NSArray<NSString *> *)meanings;

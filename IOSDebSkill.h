@@ -2,6 +2,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NS_ENUM(NSInteger, IOSDebSkillLexiconPolicy) {
+    IOSDebSkillLexiconFollowGlobal = 0,
+    IOSDebSkillLexiconForceOn = 1,
+    IOSDebSkillLexiconForceOff = 2
+};
+
 /// A reusable task recipe distilled from a recorded session.
 ///
 /// Steps are anchored on visible interface text, never on coordinates: a
@@ -25,6 +31,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger runCount;
 @property (nonatomic, assign) NSInteger successCount;
 @property (nonatomic, assign) NSTimeInterval updatedAt;
+@property (nonatomic, assign) IOSDebSkillLexiconPolicy lexiconPolicy;
+@property (nonatomic, copy) NSString *domainTag;
+
+- (BOOL)effectiveAutoLearnWithGlobalEnabled:(BOOL)globalEnabled;
+- (NSString *)lexiconPolicyDisplaySummaryWithGlobalEnabled:(BOOL)globalEnabled;
 
 + (instancetype)fromDictionary:(NSDictionary *)dict;
 - (NSDictionary *)dictionaryValue;

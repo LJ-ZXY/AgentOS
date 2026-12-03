@@ -5,6 +5,7 @@
 #import "IOSDebLLMClient.h"
 #import "IOSDebStore.h"
 #import "IOSDebSkill.h"
+#import "IOSDebLexiconStore.h"
 #import "IOSDebRecorder.h"
 #import "IOSDebLog.h"
 #import "IOSDebTranslator.h"
@@ -441,9 +442,12 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
 
     // Skill Edit View
     UIView *_skillEditContainer;
+    UIScrollView *_skillEditScrollView;
     UITextField *_editNameField;
     UITextView *_editLoopView;
     UITextField *_editStopField;
+    UISegmentedControl *_editLexiconPolicySeg;
+    UITextField *_editDomainField;
     BOOL _recording;
     NSTimer *_barRevertTimer;
 
@@ -812,6 +816,8 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     _skillDetailStepsLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 54, w - 24 - 32, 15)];
     _skillDetailStepsLabel.font = [UIFont systemFontOfSize:11];
     _skillDetailStepsLabel.textColor = [UIColor colorWithRed:0.184 green:0.831 blue:0.655 alpha:1];
+    _skillDetailStepsLabel.adjustsFontSizeToFitWidth = YES;
+    _skillDetailStepsLabel.minimumScaleFactor = 0.78;
     [_skillDetailContainer addSubview:_skillDetailStepsLabel];
 
     UIView *detailDivider2 = [[UIView alloc] initWithFrame:CGRectMake(0, 71, w - 24, 1)];
@@ -933,14 +939,19 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     [_skillEditContainer addSubview:editDivider1];
 
     CGFloat contentW = w - 24 - 28;
+    _skillEditScrollView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 37, w - 24, kSkillPanelHeight - 37)];
+    _skillEditScrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _skillEditScrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    _skillEditScrollView.showsVerticalScrollIndicator = YES;
+    [_skillEditContainer addSubview:_skillEditScrollView];
 
-    UILabel *nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 39, contentW, 14)];
+    UILabel *nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 4, contentW, 14)];
     nameLabel.text = @"技能名称";
     nameLabel.font = [UIFont boldSystemFontOfSize:10.5];
     nameLabel.textColor = [UIColor colorWithWhite:1 alpha:0.5];
-    [_skillEditContainer addSubview:nameLabel];
+    [_skillEditScrollView addSubview:nameLabel];
 
-    _editNameField = [[UITextField alloc] initWithFrame:CGRectMake(14, 53, contentW, 26)];
+    _editNameField = [[UITextField alloc] initWithFrame:CGRectMake(14, 18, contentW, 26)];
     _editNameField.font = [UIFont boldSystemFontOfSize:12];
     _editNameField.textColor = [UIColor whiteColor];
     _editNameField.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
@@ -950,15 +961,15 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     _editNameField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 26)];
     _editNameField.leftViewMode = UITextFieldViewModeAlways;
     [_editNameField setKeyboardAppearance:UIKeyboardAppearanceDark];
-    [_skillEditContainer addSubview:_editNameField];
+    [_skillEditScrollView addSubview:_editNameField];
 
-    UILabel *loopLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 81, contentW, 14)];
+    UILabel *loopLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 48, contentW, 14)];
     loopLabel.text = @"循环核心步骤 (每行一步，描述具体可见文本)";
     loopLabel.font = [UIFont boldSystemFontOfSize:10.5];
     loopLabel.textColor = [UIColor colorWithWhite:1 alpha:0.5];
-    [_skillEditContainer addSubview:loopLabel];
+    [_skillEditScrollView addSubview:loopLabel];
 
-    _editLoopView = [[UITextView alloc] initWithFrame:CGRectMake(14, 95, contentW, 56)];
+    _editLoopView = [[UITextView alloc] initWithFrame:CGRectMake(14, 62, contentW, 54)];
     _editLoopView.font = [UIFont systemFontOfSize:11];
     _editLoopView.textColor = [UIColor whiteColor];
     _editLoopView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
@@ -967,15 +978,15 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     _editLoopView.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.2].CGColor;
     _editLoopView.textContainerInset = UIEdgeInsetsMake(4, 4, 4, 4);
     [_editLoopView setKeyboardAppearance:UIKeyboardAppearanceDark];
-    [_skillEditContainer addSubview:_editLoopView];
+    [_skillEditScrollView addSubview:_editLoopView];
 
-    UILabel *stopLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 153, contentW, 14)];
+    UILabel *stopLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 120, contentW, 14)];
     stopLabel.text = @"停止条件 (什么时候算完成)";
     stopLabel.font = [UIFont boldSystemFontOfSize:10.5];
     stopLabel.textColor = [UIColor colorWithWhite:1 alpha:0.5];
-    [_skillEditContainer addSubview:stopLabel];
+    [_skillEditScrollView addSubview:stopLabel];
 
-    _editStopField = [[UITextField alloc] initWithFrame:CGRectMake(14, 167, contentW, 26)];
+    _editStopField = [[UITextField alloc] initWithFrame:CGRectMake(14, 134, contentW, 26)];
     _editStopField.font = [UIFont systemFontOfSize:11.5];
     _editStopField.textColor = [UIColor whiteColor];
     _editStopField.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
@@ -985,14 +996,58 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     _editStopField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 26)];
     _editStopField.leftViewMode = UITextFieldViewModeAlways;
     [_editStopField setKeyboardAppearance:UIKeyboardAppearanceDark];
-    [_skillEditContainer addSubview:_editStopField];
+    [_skillEditScrollView addSubview:_editStopField];
 
-    UILabel *tipLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 196, contentW, 30)];
+    UILabel *lexPolicyLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 166, contentW, 14)];
+    lexPolicyLabel.text = @"日常自学习补充词库策略";
+    lexPolicyLabel.font = [UIFont boldSystemFontOfSize:10.5];
+    lexPolicyLabel.textColor = [UIColor colorWithWhite:1 alpha:0.5];
+    [_skillEditScrollView addSubview:lexPolicyLabel];
+
+    _editLexiconPolicySeg = [[UISegmentedControl alloc] initWithItems:@[@"跟随全局", @"单独开启", @"单独关闭"]];
+    _editLexiconPolicySeg.frame = CGRectMake(14, 182, contentW, 26);
+    _editLexiconPolicySeg.selectedSegmentIndex = 0;
+    if (@available(iOS 13.0, *)) {
+        _editLexiconPolicySeg.selectedSegmentTintColor = IOSDebAccentMint();
+        _editLexiconPolicySeg.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+        [_editLexiconPolicySeg setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor blackColor],
+                                                        NSFontAttributeName: [UIFont boldSystemFontOfSize:11]}
+                                             forState:UIControlStateSelected];
+        [_editLexiconPolicySeg setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.8],
+                                                        NSFontAttributeName: [UIFont systemFontOfSize:11]}
+                                             forState:UIControlStateNormal];
+    }
+    [_skillEditScrollView addSubview:_editLexiconPolicySeg];
+
+    UILabel *domainLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 214, contentW, 14)];
+    domainLabel.text = @"领域标签 (最多20字，空则归类“未分类”)";
+    domainLabel.font = [UIFont boldSystemFontOfSize:10.5];
+    domainLabel.textColor = [UIColor colorWithWhite:1 alpha:0.5];
+    [_skillEditScrollView addSubview:domainLabel];
+
+    _editDomainField = [[UITextField alloc] initWithFrame:CGRectMake(14, 228, contentW, 26)];
+    _editDomainField.font = [UIFont systemFontOfSize:11.5];
+    _editDomainField.textColor = [UIColor whiteColor];
+    _editDomainField.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    _editDomainField.layer.cornerRadius = 7;
+    _editDomainField.layer.borderWidth = 0.5;
+    _editDomainField.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.2].CGColor;
+    _editDomainField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 26)];
+    _editDomainField.leftViewMode = UITextFieldViewModeAlways;
+    _editDomainField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    _editDomainField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"例如：四六级、医学英语、背单词"
+                                                                            attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.35]}];
+    [_editDomainField setKeyboardAppearance:UIKeyboardAppearanceDark];
+    [_skillEditScrollView addSubview:_editDomainField];
+
+    UILabel *tipLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 260, contentW, 30)];
     tipLabel.text = @"💡 提示：步骤请使用具体动作词（如“点击”、“输入”），尽量指定手机上能看到的真实字眼。大模型天然支持语义泛化。";
     tipLabel.font = [UIFont systemFontOfSize:9];
     tipLabel.textColor = [UIColor colorWithRed:0.2 green:0.7 blue:1.0 alpha:0.85];
     tipLabel.numberOfLines = 2;
-    [_skillEditContainer addSubview:tipLabel];
+    [_skillEditScrollView addSubview:tipLabel];
+
+    _skillEditScrollView.contentSize = CGSizeMake(w - 24, 300);
 
     [_panel addSubview:_skillEditContainer];
 
@@ -2492,9 +2547,24 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
                            (long)completedRounds, elapsed, avg];
         }
     }
+    if (agent.lexiconSaveFailed) {
+        finalStatus = finalStatus.length ? [finalStatus stringByAppendingString:@" · 动态词库暂未写入"] : @"动态词库暂未写入";
+    } else if (agent.learnedActiveCount > 0 || agent.learnedPendingCount > 0) {
+        NSMutableArray<NSString *> *learnParts = [NSMutableArray array];
+        if (agent.learnedActiveCount > 0) {
+            [learnParts addObject:[NSString stringWithFormat:@"正式 +%ld", (long)agent.learnedActiveCount]];
+        }
+        if (agent.learnedPendingCount > 0) {
+            [learnParts addObject:[NSString stringWithFormat:@"待确认 +%ld", (long)agent.learnedPendingCount]];
+        }
+        NSString *learnStr = [NSString stringWithFormat:@"新学 %@ 词", [learnParts componentsJoinedByString:@" / "]];
+        finalStatus = finalStatus.length ? [NSString stringWithFormat:@"%@ · %@", finalStatus, learnStr] : learnStr;
+    }
 
-    [self setStatus:finalStatus color:(ok ? IOSDebAccentMint()
-                                          : [UIColor colorWithRed:0.898 green:0.329 blue:0.294 alpha:1])];
+    UIColor *statusColor = ok
+        ? (agent.lexiconSaveFailed ? [UIColor colorWithRed:0.98 green:0.72 blue:0.25 alpha:1] : IOSDebAccentMint())
+        : [UIColor colorWithRed:0.898 green:0.329 blue:0.294 alpha:1];
+    [self setStatus:finalStatus color:statusColor];
     [self updateTokenLabel];
     if (_logDrawerOpen && _logTabControl.selectedSegmentIndex == 1) {
         [self reloadRawLogScrollToBottom:YES];
@@ -2565,22 +2635,31 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     [self openSkillDetail:skill];
 }
 
+- (void)refreshSkillDetailLabels {
+    if (!_inspectingSkill) return;
+    _skillDetailTitle.text = _inspectingSkill.name ?: @"技能详情";
+    NSInteger pct = (_inspectingSkill.runCount > 0)
+        ? (NSInteger)llround(100.0 * _inspectingSkill.successCount / _inspectingSkill.runCount)
+        : 0;
+    NSString *app = _inspectingSkill.appName.length
+        ? _inspectingSkill.appName
+        : (_inspectingSkill.appBundleID.length ? _inspectingSkill.appBundleID : @"通用应用");
+    _skillDetailAppLabel.text = [NSString stringWithFormat:@"目标：%@ · v%ld · 成功率 %ld%% (%ld次)",
+                                 app, (long)_inspectingSkill.version, (long)pct, (long)_inspectingSkill.runCount];
+    BOOL globalOn = [IOSDebStore shared].autoLearnLexiconEnabled;
+    NSString *policySummary = [_inspectingSkill lexiconPolicyDisplaySummaryWithGlobalEnabled:globalOn];
+    _skillDetailStepsLabel.text = [NSString stringWithFormat:@"进入 %lu 步 · 循环 %lu 步 · %@",
+                                   (unsigned long)_inspectingSkill.entrySteps.count,
+                                   (unsigned long)_inspectingSkill.loopSteps.count,
+                                   policySummary];
+    [self updateRoundsDisplay];
+}
+
 - (void)openSkillDetail:(IOSDebSkill *)skill {
     if (!skill) return;
     _inspectingSkill = skill;
     _currentSelectedRounds = 10;
-    _skillDetailTitle.text = skill.name ?: @"技能详情";
-
-    NSInteger pct = (skill.runCount > 0) ? (NSInteger)llround(100.0 * skill.successCount / skill.runCount) : 0;
-    NSString *app = skill.appName.length ? skill.appName : (skill.appBundleID.length ? skill.appBundleID : @"通用应用");
-    _skillDetailAppLabel.text = [NSString stringWithFormat:@"目标：%@ · v%ld · 成功率 %ld%% (%ld次)",
-                                 app, (long)skill.version, (long)pct, (long)skill.runCount];
-
-    _skillDetailStepsLabel.text = [NSString stringWithFormat:@"步骤：进入 %lu 步 · 循环体 %lu 步/轮",
-                                   (unsigned long)skill.entrySteps.count,
-                                   (unsigned long)skill.loopSteps.count];
-
-    [self updateRoundsDisplay];
+    [self refreshSkillDetailLabels];
 
     [_panel bringSubviewToFront:_skillDetailContainer];
     _skillDetailContainer.alpha = 0.0;
@@ -2687,6 +2766,11 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     _editNameField.text = _inspectingSkill.name ?: @"";
     _editLoopView.text = [_inspectingSkill.loopSteps componentsJoinedByString:@"\n"] ?: @"";
     _editStopField.text = _inspectingSkill.stopCondition ?: @"";
+    NSInteger policyIdx = (NSInteger)_inspectingSkill.lexiconPolicy;
+    if (policyIdx < 0 || policyIdx > 2) policyIdx = 0;
+    _editLexiconPolicySeg.selectedSegmentIndex = policyIdx;
+    _editDomainField.text = _inspectingSkill.domainTag ?: @"";
+    [_skillEditScrollView setContentOffset:CGPointZero animated:NO];
 
     [_panel bringSubviewToFront:_skillEditContainer];
     _skillEditContainer.alpha = 0.0;
@@ -2696,10 +2780,7 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     }];
 }
 
-- (void)onCancelSkillEdit {
-    [_editNameField resignFirstResponder];
-    [_editLoopView resignFirstResponder];
-    [_editStopField resignFirstResponder];
+- (void)dismissSkillEditView {
     [_panel bringSubviewToFront:_skillDetailContainer];
     [UIView animateWithDuration:0.2 animations:^{
         self->_skillEditContainer.alpha = 0.0;
@@ -2708,10 +2789,53 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     }];
 }
 
+- (void)onCancelSkillEdit {
+    [_editNameField resignFirstResponder];
+    [_editLoopView resignFirstResponder];
+    [_editStopField resignFirstResponder];
+    [_editDomainField resignFirstResponder];
+
+    BOOL dirty = NO;
+    if (_inspectingSkill) {
+        NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+        NSString *curName = [_editNameField.text stringByTrimmingCharactersInSet:ws] ?: @"";
+        NSString *origName = [_inspectingSkill.name stringByTrimmingCharactersInSet:ws] ?: @"";
+        NSString *curLoop = [_editLoopView.text stringByTrimmingCharactersInSet:ws] ?: @"";
+        NSString *origLoop = [[_inspectingSkill.loopSteps componentsJoinedByString:@"\n"] stringByTrimmingCharactersInSet:ws] ?: @"";
+        NSString *curStop = [_editStopField.text stringByTrimmingCharactersInSet:ws] ?: @"";
+        NSString *origStop = [_inspectingSkill.stopCondition stringByTrimmingCharactersInSet:ws] ?: @"";
+        NSString *curDomain = [IOSDebLexiconStore sanitizeDomainTag:_editDomainField.text];
+        NSString *origDomain = [IOSDebLexiconStore sanitizeDomainTag:_inspectingSkill.domainTag];
+        if (![curName isEqualToString:origName] ||
+            ![curLoop isEqualToString:origLoop] ||
+            ![curStop isEqualToString:origStop] ||
+            _editLexiconPolicySeg.selectedSegmentIndex != (NSInteger)_inspectingSkill.lexiconPolicy ||
+            ![curDomain isEqualToString:origDomain]) {
+            dirty = YES;
+        }
+    }
+
+    if (!dirty) {
+        [self dismissSkillEditView];
+        return;
+    }
+
+    __weak typeof(self) weakSelf = self;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"放弃未保存的配方修改？"
+                                                                   message:@"你有未保存的技能步骤或自学习策略修改。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"继续编辑" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"放弃修改" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *act) {
+        [weakSelf dismissSkillEditView];
+    }]];
+    [[self topViewController] presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)onSaveSkillEdit {
     [_editNameField resignFirstResponder];
     [_editLoopView resignFirstResponder];
     [_editStopField resignFirstResponder];
+    [_editDomainField resignFirstResponder];
 
     NSString *name = [_editNameField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (name.length == 0) {
@@ -2743,31 +2867,22 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     }
 
     NSString *stopText = [_editStopField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *rawDomain = [_editDomainField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    if (rawDomain.length > 20) {
+        [self setStatus:@"领域标签最多 20 个字" color:[UIColor orangeColor]];
+        return;
+    }
 
     _inspectingSkill.name = name;
     _inspectingSkill.loopSteps = cleanSteps;
     _inspectingSkill.stopCondition = stopText;
+    _inspectingSkill.lexiconPolicy = (IOSDebSkillLexiconPolicy)_editLexiconPolicySeg.selectedSegmentIndex;
+    _inspectingSkill.domainTag = [IOSDebLexiconStore sanitizeDomainTag:rawDomain];
 
     [[IOSDebSkillStore shared] save:_inspectingSkill];
     [self reloadSkillChips];
-
-    // Refresh detail inspector labels
-    _skillDetailTitle.text = _inspectingSkill.name;
-    NSInteger pct = (_inspectingSkill.runCount > 0) ? (NSInteger)llround(100.0 * _inspectingSkill.successCount / _inspectingSkill.runCount) : 0;
-    NSString *app = _inspectingSkill.appName.length ? _inspectingSkill.appName : (_inspectingSkill.appBundleID.length ? _inspectingSkill.appBundleID : @"通用应用");
-    _skillDetailAppLabel.text = [NSString stringWithFormat:@"目标：%@ · v%ld · 成功率 %ld%% (%ld次)",
-                                 app, (long)_inspectingSkill.version, (long)pct, (long)_inspectingSkill.runCount];
-    _skillDetailStepsLabel.text = [NSString stringWithFormat:@"步骤：进入 %lu 步 · 循环体 %lu 步/轮",
-                                   (unsigned long)_inspectingSkill.entrySteps.count,
-                                   (unsigned long)_inspectingSkill.loopSteps.count];
-    [self updateRoundsDisplay];
-
-    [_panel bringSubviewToFront:_skillDetailContainer];
-    [UIView animateWithDuration:0.2 animations:^{
-        self->_skillEditContainer.alpha = 0.0;
-    } completion:^(__unused BOOL finished) {
-        self->_skillEditContainer.hidden = YES;
-    }];
+    [self refreshSkillDetailLabels];
+    [self dismissSkillEditView];
 
     [self setStatus:[NSString stringWithFormat:@"已保存为 v%ld！建议先点击「单次测试 (1 轮)」验证", (long)_inspectingSkill.version]
               color:[UIColor colorWithRed:0.184 green:0.831 blue:0.655 alpha:1]];
@@ -2838,10 +2953,15 @@ static void IOSDebOwnDescriptors(UIView *view, NSMutableArray *items) {
     [self setStatus:[NSString stringWithFormat:@"执行技能「%@」(%ld轮)…", skill.name, (long)rounds]
               color:[UIColor colorWithRed:0.431 green:0.659 blue:1 alpha:1]];
 
+    BOOL autoLearn = [skill effectiveAutoLearnWithGlobalEnabled:[IOSDebStore shared].autoLearnLexiconEnabled];
     NSString *instruction = [skill instructionForRunCount:rounds];
-    IOSDebLog(@"[skill] run %@ v%ld rounds=%ld dynamicBudget=%ld",
-              skill.name, (long)skill.version, (long)rounds, (long)dynamicBudget);
-    [[IOSDebAgent shared] run:instruction withStepLimit:dynamicBudget];
+    IOSDebLog(@"[skill] run %@ v%ld rounds=%ld dynamicBudget=%ld autoLearn=%d domain=%@",
+              skill.name, (long)skill.version, (long)rounds, (long)dynamicBudget,
+              autoLearn, skill.domainTag ?: @"");
+    [[IOSDebAgent shared] run:instruction
+                withStepLimit:dynamicBudget
+             autoLearnEnabled:autoLearn
+                    domainTag:skill.domainTag];
     _skillDetailContainer.hidden = YES;
     _skillContainer.hidden = YES;
     [self collapse];

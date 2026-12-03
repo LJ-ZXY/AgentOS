@@ -204,11 +204,24 @@ static NSString *IOSDebHumanTool(NSString *name) {
     NSInteger _overlayFilteredCount;
     NSString *_loggedAnomalySummary;
     BOOL _examManualNextConfirmed;
+
+    BOOL _hasExplicitAutoLearn;
+    BOOL _explicitAutoLearn;
+    BOOL _effectiveAutoLearn;
+    NSString *_explicitDomainTag;
+    NSString *_effectiveDomainTag;
+    NSMutableDictionary *_pendingCloudCapture;
+    NSInteger _learnedActiveCount;
+    NSInteger _learnedPendingCount;
+    BOOL _lexiconSaveFailed;
 }
 
 @synthesize customStepLimit = _customStepLimit;
 @synthesize bypassHitCount = _bypassHitCount;
 @synthesize completedRounds = _completedRounds;
+@synthesize learnedActiveCount = _learnedActiveCount;
+@synthesize learnedPendingCount = _learnedPendingCount;
+@synthesize lexiconSaveFailed = _lexiconSaveFailed;
 
 + (instancetype)shared {
     static IOSDebAgent *a;
@@ -234,6 +247,19 @@ static NSString *IOSDebHumanTool(NSString *name) {
 
 - (void)run:(NSString *)instruction withStepLimit:(NSInteger)limit {
     _customStepLimit = limit;
+    _hasExplicitAutoLearn = NO;
+    _explicitDomainTag = nil;
+    [self run:instruction];
+}
+
+- (void)run:(NSString *)instruction
+withStepLimit:(NSInteger)limit
+autoLearnEnabled:(BOOL)autoLearnEnabled
+  domainTag:(nullable NSString *)domainTag {
+    _customStepLimit = limit;
+    _hasExplicitAutoLearn = YES;
+    _explicitAutoLearn = autoLearnEnabled;
+    _explicitDomainTag = domainTag ? [domainTag copy] : nil;
     [self run:instruction];
 }
 
@@ -810,6 +836,20 @@ static NSString *IOSDebHumanTool(NSString *name) {
     _controlledResultScroll = NO; _overlayFilteredCount = 0;
     _loggedAnomalySummary = nil;
     _examManualNextConfirmed = NO;
+    _learnedActiveCount = 0;
+    _learnedPendingCount = 0;
+    _lexiconSaveFailed = NO;
+    _pendingCloudCapture = nil;
+    _effectiveAutoLearn = _hasExplicitAutoLearn ? _explicitAutoLearn : store.autoLearnLexiconEnabled;
+    if (_isSkillRun) {
+        NSString *cleanDom = [IOSDebLexiconStore sanitizeDomainTag:_explicitDomainTag];
+        _effectiveDomainTag = cleanDom.length ? cleanDom : @"未分类";
+    } else {
+        NSString *cleanDom = [IOSDebLexiconStore sanitizeDomainTag:_explicitDomainTag];
+        _effectiveDomainTag = cleanDom.length ? cleanDom : @"即时指令";
+    }
+    _hasExplicitAutoLearn = NO;
+    _explicitDomainTag = nil;
     [[IOSDebLexicon shared] preloadIfNeeded];
     _targetRounds = 0;
     if (_isSkillRun) {
@@ -1503,6 +1543,105 @@ static NSString *IOSDebHumanTool(NSString *name) {
     return summary.length > 360 ? [summary substringToIndex:360] : summary;
 }
 
+- (BOOL)isWrongFeedbackText:(nullable NSString *)feedback {
+    if (![feedback isKindOfClass:NSString.class] || !feedback.length) return NO;
+    return [feedback containsString:@"回答错误"] ||
+           [feedback containsString:@"答错了"] ||
+           [feedback containsString:@"错误"];
+}
+
+- (void)prepareCloudCaptureForFingerprint:(IOSDebQuizFingerprint *)fp target:(NSString *)target {
+    _pendingCloudCapture = nil;
+    if (!_effectiveAutoLearn || !fp || !target.length) return;
+
+    NSString *word = nil;
+    NSString *meaning = nil;
+    NSString *dir = nil;
+    BOOL allSingleChar = NO;
+
+    if (fp.direction == IOSDebQuizDirectionChineseToEnglish) {
+        dir = @"zh2en";
+        word = target;
+        meaning = fp.chinesePrompt.length ? fp.chinesePrompt : fp.englishWord;
+    } else {
+        dir = @"en2zh";
+        word = fp.englishWord;
+        meaning = target;
+        if (fp.optionTexts.count == 4) {
+            BOOL allOne = YES;
+            for (NSString *opt in fp.optionTexts) {
+                NSString *normOpt = [IOSDebLexiconStore normalizeMeaning:opt allowSingleChar:YES];
+                if (normOpt.length != 1) { allOne = NO; break; }
+            }
+            allSingleChar = allOne;
+        }
+    }
+
+    _pendingCloudCapture = [@{
+        @"questionID": _quizState.questionID ?: @"",
+        @"word": word ?: @"",
+        @"meaning": meaning ?: @"",
+        @"direction": dir ?: @"en2zh",
+        @"examMode": @(fp.examMode),
+        @"allowSingleChar": @(allSingleChar),
+    } mutableCopy];
+}
+
+- (void)discardPendingCloudCaptureForQuestionID:(nullable NSString *)questionID reason:(NSString *)reason {
+    if (!_pendingCloudCapture) return;
+    if (questionID.length && ![_pendingCloudCapture[@"questionID"] isEqualToString:questionID]) return;
+    [self quizEvent:@"lexicon_discarded" fields:@{
+        @"word": _pendingCloudCapture[@"word"] ?: @"",
+        @"meaning": _pendingCloudCapture[@"meaning"] ?: @"",
+        @"reason": reason ?: @"invalidated"
+    }];
+    _pendingCloudCapture = nil;
+}
+
+- (void)settlePendingCloudCaptureForQuestionID:(nullable NSString *)questionID feedback:(nullable NSString *)feedback {
+    if (!_pendingCloudCapture) return;
+    if (questionID.length && ![_pendingCloudCapture[@"questionID"] isEqualToString:questionID]) return;
+
+    if ([self isWrongFeedbackText:feedback] || [self isWrongFeedbackText:_quizState.feedback]) {
+        [self discardPendingCloudCaptureForQuestionID:questionID reason:@"wrong_feedback"];
+        return;
+    }
+
+    NSDictionary *cap = [_pendingCloudCapture copy];
+    _pendingCloudCapture = nil;
+
+    IOSDebStore *store = [IOSDebStore shared];
+    NSString *key = nil;
+    BOOL exam = [cap[@"examMode"] boolValue];
+    BOOL allowSingle = [cap[@"allowSingleChar"] boolValue];
+    NSString *srcLabel = exam ? @"测验模式" : (feedback.length ? @"即时反馈" : @"推进确认");
+
+    IOSDebLexiconLearnOutcome outcome =
+        [[[IOSDebLexicon shared] lexiconStore] recordCloudAnswerWithWord:cap[@"word"]
+                                                                 meaning:cap[@"meaning"]
+                                                               direction:cap[@"direction"]
+                                                                  domain:_effectiveDomainTag
+                                                                examMode:exam
+                                                        promoteThreshold:store.quizPromoteThreshold
+                                                                 batchID:_quizState.runID
+                                                         allowSingleChar:allowSingle
+                                                                  source:srcLabel
+                                                        outNormalizedKey:&key];
+
+    if (outcome == IOSDebLexiconLearnSavedActive || outcome == IOSDebLexiconLearnPromotedActive) {
+        _learnedActiveCount++;
+        IOSDebLog(@"[learn] 正式生效 (+%ld): %@ [%@]", (long)_learnedActiveCount, key ?: @"", srcLabel);
+        [self quizEvent:@"lexicon_learned" fields:@{@"status": @"active", @"key": key ?: @"", @"domain": _effectiveDomainTag ?: @""}];
+    } else if (outcome == IOSDebLexiconLearnRecordedPending) {
+        _learnedPendingCount++;
+        IOSDebLog(@"[learn] 待确认观察 (+%ld): %@ [batch=%@]", (long)_learnedPendingCount, key ?: @"", _quizState.runID ?: @"");
+        [self quizEvent:@"lexicon_learned" fields:@{@"status": @"pending", @"key": key ?: @"", @"domain": _effectiveDomainTag ?: @""}];
+    } else if (outcome == IOSDebLexiconLearnWriteFailed) {
+        _lexiconSaveFailed = YES;
+        IOSDebLog(@"[learn] write failed for %@", key ?: @"");
+    }
+}
+
 - (void)observeQuiz:(IOSDebQuizFingerprint *)fp feedback:(NSString *)feedback {
     NSString *oldID = _quizState.questionID;
     IOSDebQuizFingerprint *oldFP = _quizState.fingerprint;
@@ -1525,7 +1664,16 @@ static NSString *IOSDebHumanTool(NSString *name) {
     _controlledResultScroll = NO;
     _completedRounds = _quizState.completedRounds;
     if (completed || ![oldID isEqual:_quizState.questionID]) _quizNoProgressCount = 0;
-    if (completed) [self quizEvent:@"round_complete" fields:@{@"reason": feedback.length ? @"verified_answer_feedback" : @"submitted_question_transition", @"questionId": oldID ?: @"", @"fingerprint": oldFP.signature ?: @"", @"word": oldFP.englishWord ?: @""}];
+    if (completed) {
+        [self settlePendingCloudCaptureForQuestionID:oldID feedback:feedback];
+        [self quizEvent:@"round_complete" fields:@{@"reason": feedback.length ? @"verified_answer_feedback" : @"submitted_question_transition", @"questionId": oldID ?: @"", @"fingerprint": oldFP.signature ?: @"", @"word": oldFP.englishWord ?: @""}];
+    } else if ([self isWrongFeedbackText:feedback] && oldID.length) {
+        [self discardPendingCloudCaptureForQuestionID:oldID reason:@"wrong_feedback"];
+    } else if (feedback.length && oldID.length) {
+        // Settle immediately on verified positive feedback banner (e.g. "回答正确 ✓") even before advancing,
+        // so stopping right after a correct answer never loses a Track A learned word (like heat soak).
+        [self settlePendingCloudCaptureForQuestionID:oldID feedback:feedback];
+    }
     if (_quizState.fingerprint && ![_loggedQuestionID isEqual:_quizState.questionID]) {
         fp = _quizState.fingerprint;
         _loggedQuestionID = _quizState.questionID;
@@ -1690,6 +1838,7 @@ static NSString *IOSDebHumanTool(NSString *name) {
                 if (fp.questionTotal > 0 && fp.questionIndex >= fp.questionTotal &&
                     [self->_quizState completeFinalQuestionWithoutNext]) {
                     self->_completedRounds = self->_quizState.completedRounds;
+                    [self settlePendingCloudCaptureForQuestionID:self->_quizState.questionID feedback:@""];
                     [self quizEvent:@"round_complete" fields:@{@"reason": @"final_exam_question_answered",
                         @"questionId": self->_quizState.questionID ?: @"",
                         @"fingerprint": fp.signature ?: @"",
@@ -1796,7 +1945,14 @@ static NSString *IOSDebHumanTool(NSString *name) {
         }];
         return;
     }
+    NSString *captureQID = (!isNext && _quizState.questionID.length) ? [_quizState.questionID copy] : @"";
+    if (!isNext && fp) {
+        [self prepareCloudCaptureForFingerprint:fp target:target];
+    }
     [self dispatchQuizTap:point target:target source:@"cloud" isNext:isNext receiptHandler:^(BOOL ok, NSString *error) {
+        if (!ok && captureQID.length) {
+            [self discardPendingCloudCaptureForQuestionID:captureQID reason:@"tap_failed"];
+        }
         [self appendToolResult:callID name:name content:ok ? @"工具回执成功，等待屏幕验证" : (error ?: @"点击失败") ok:ok];
         [self->_messages addObjectsFromArray:[IOSDebQuizState cancelledCalls:calls afterIndex:index]];
     } completion:^{
@@ -1967,7 +2123,13 @@ static NSString *IOSDebHumanTool(NSString *name) {
 
 - (void)finish:(IOSDebAgentEndReason)reason message:(NSString *)message {
     if (!_running) return;
-    [self quizEvent:@"run_end" fields:@{@"reason": [IOSDebStore redacted:message] ?: @"", @"localCount": @(_bypassHitCount), @"cloudCount": @(_cloudCount)}];
+    _pendingCloudCapture = nil;
+    [self quizEvent:@"run_end" fields:@{@"reason": [IOSDebStore redacted:message] ?: @"",
+                                        @"localCount": @(_bypassHitCount),
+                                        @"cloudCount": @(_cloudCount),
+                                        @"learnedActive": @(_learnedActiveCount),
+                                        @"learnedPending": @(_learnedPendingCount),
+                                        @"lexiconSaveFailed": @(_lexiconSaveFailed)}];
     _running = NO;
     if (_quizMode) [[IOSDebFloatingPanel shared] setQuizAccessibilityExcluded:NO];
     _cancelled = NO;

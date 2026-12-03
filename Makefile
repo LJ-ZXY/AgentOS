@@ -25,6 +25,7 @@ ios-deb_FILES = Tweak.x \
                 IOSDebSkill.m \
                 IOSDebRecorder.m \
                 IOSDebLexicon.m \
+                IOSDebLexiconStore.m \
                 IOSDebQuizState.m \
                 IOSDebFloatingPanel.m \
                 IOSDebUpdater.m \
@@ -42,13 +43,22 @@ else ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
 endif
 
 iosdebprefs_FILES = prefs/IOSDEBRootListController.m \
+                    prefs/IOSDEBLexiconController.m \
                     prefs/IOSDEBLocalization.m \
                     prefs/IOSDEBQRCodeCell.m \
                     prefs/IOSMCPRootListController.m \
                     prefs/IOSMCPLocalization.m \
                     MCPLogger.m \
+                    IOSDebLog.m \
+                    IOSDebStore.m \
+                    IOSDebLexiconStore.m \
                     IOSDebUpdater.m
 iosdebprefs_CFLAGS = -fobjc-arc -Iprefs -I.
+ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
+    iosdebprefs_CFLAGS += -DMCP_ROOTHIDE=1
+else ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
+    iosdebprefs_CFLAGS += -DMCP_ROOTLESS=1
+endif
 iosdebprefs_FRAMEWORKS = UIKit CoreGraphics
 iosdebprefs_PRIVATE_FRAMEWORKS = Preferences
 iosdebprefs_LDFLAGS = -F$(THEOS)/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks

@@ -1,5 +1,7 @@
 #import "IOSDebTranslator.h"
 #import "IOSDebLexicon.h"
+#import "IOSDebLexiconStore.h"
+#import "IOSDebStore.h"
 #import "IOSDebMCPClient.h"
 #import "IOSDebLLMClient.h"
 #import "IOSDebLog.h"
@@ -627,6 +629,10 @@ static NSString *IOSDebScreenFingerprint(NSArray *elements) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!self->_isLiveTranslating || !self->_overlayView || self->_overlayView.hidden) return;
 
+                IOSDebStore *store = [IOSDebStore shared];
+                IOSDebLexiconStore *lexStore = store.autoLearnLexiconEnabled ? [IOSDebLexiconStore shared] : nil;
+                NSInteger promoteThreshold = store.quizPromoteThreshold;
+
                 for (NSDictionary *tItem in transList) {
                     NSInteger tid = [tItem[@"id"] integerValue];
                     NSString *transText = tItem[@"t"];
@@ -636,6 +642,25 @@ static NSString *IOSDebScreenFingerprint(NSArray *elements) {
                         CGRect r = [orig[@"rect"] CGRectValue];
                         self->_translationCache[origText.lowercaseString] = transText;
                         [translatedItems addObject:@{@"source": origText, @"trans": transText, @"rect": [NSValue valueWithCGRect:r]}];
+                        if (lexStore && origText.length > 0 && origText.length <= 64) {
+                            NSArray<NSString *> *parts = [origText componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                            NSUInteger wordCount = 0;
+                            for (NSString *p in parts) {
+                                if (p.length > 0) wordCount++;
+                            }
+                            if (wordCount >= 1 && wordCount <= 3) {
+                                [lexStore recordCloudAnswerWithWord:origText
+                                                            meaning:transText
+                                                          direction:@"en2zh"
+                                                             domain:@"全屏翻译"
+                                                           examMode:YES
+                                                   promoteThreshold:promoteThreshold
+                                                            batchID:@"fullscreen_translate"
+                                                    allowSingleChar:NO
+                                                             source:@"fullscreen_translate"
+                                                   outNormalizedKey:nil];
+                            }
+                        }
                     }
                 }
                 [self->_overlayView syncBadgesWithItems:translatedItems];

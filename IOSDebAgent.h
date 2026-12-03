@@ -35,10 +35,17 @@ typedef NS_ENUM(NSInteger, IOSDebAgentEndReason) {
 @property (nonatomic, readonly) NSInteger tokenUsage;
 @property (nonatomic, readonly) NSInteger bypassHitCount;
 @property (nonatomic, readonly) NSInteger completedRounds;
+@property (nonatomic, readonly) NSInteger learnedActiveCount;
+@property (nonatomic, readonly) NSInteger learnedPendingCount;
+@property (nonatomic, readonly) BOOL lexiconSaveFailed;
 @property (nonatomic, assign) NSInteger customStepLimit;
 
 - (void)run:(NSString *)instruction;
 - (void)run:(NSString *)instruction withStepLimit:(NSInteger)limit;
+- (void)run:(NSString *)instruction
+withStepLimit:(NSInteger)limit
+autoLearnEnabled:(BOOL)autoLearnEnabled
+  domainTag:(nullable NSString *)domainTag;
 - (void)stop;
 
 /// Posted on the main queue: object is IOSDebAgent, userInfo carries

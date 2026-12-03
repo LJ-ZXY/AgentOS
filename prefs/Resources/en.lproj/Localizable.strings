@@ -18,7 +18,14 @@
 "详细日志" = "Verbose Logging";
 "清空日志" = "Clear Logs";
 "在线更新" = "Online Update";
-"当前安装版本：v2.1.6-beta.5。点击连接 GitHub 检查最新发布版本并一键自动提权安装。" = "Installed: v2.1.6-beta.5. Check GitHub Releases for the latest update and auto-install with root privileges.";
+"当前安装版本：v2.1.7。点击连接 GitHub 检查最新发布版本并一键自动提权安装。" = "Installed: v2.1.7. Check GitHub Releases for the latest update and auto-install with root privileges.";
+"词库与自学习" = "Lexicon & Auto-Learning";
+"日常自动补充新词" = "Auto-Learn New Words";
+"测验模式转正门槛" = "Exam Mode Promotion Threshold";
+"连续 2 次一致" = "2 Consistent Matches";
+"连续 3 次一致" = "3 Consistent Matches";
+"仅手动转正" = "Manual Only";
+"词库管理" = "Manage Lexicon";
 "检查并在线更新" = "Check & Install Update";
 "还差一点" = "Missing fields";
 "API 地址、Key、模型名三项都要填。" = "Base URL, key and model are all required.";

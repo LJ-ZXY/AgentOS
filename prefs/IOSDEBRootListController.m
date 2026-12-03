@@ -1,5 +1,6 @@
 #import "IOSDEBRootListController.h"
 #import "IOSDebUpdater.h"
+#import "IOSDebLexiconStore.h"
 #import <UIKit/UIKit.h>
 
 /// The Settings bundle cannot link against the tweak's classes (they live in
@@ -351,6 +352,26 @@ static NSString *IOSDEBExtractModelFetchError(NSError *err, NSInteger statusCode
         _specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
     }
     return _specifiers;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    PSSpecifier *lexSpec = [self specifierForPreferenceKey:@"lexiconManager"];
+    if (lexSpec) {
+        [self reloadSpecifier:lexSpec animated:NO];
+    }
+}
+
+- (NSString *)lexiconSummary:(PSSpecifier *)specifier {
+    IOSDebLexiconStore *lex = [IOSDebLexiconStore shared];
+    [lex reloadIfNeeded];
+    NSUInteger active = [lex uniqueActiveWordCount];
+    NSUInteger pending = [lex pendingCount];
+    if (pending > 0) {
+        return [NSString stringWithFormat:@"正式 %lu · 待确认 %lu",
+                (unsigned long)active, (unsigned long)pending];
+    }
+    return [NSString stringWithFormat:@"已学 %lu 词", (unsigned long)active];
 }
 
 #pragma mark - Preferences

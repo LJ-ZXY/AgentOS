@@ -35,6 +35,8 @@ static NSString *IOSDebPref(NSString *key) {
         _confirmBeforeRun = YES;
         _debugLogging = NO;
         _allowDangerousTools = YES;
+        _autoLearnLexiconEnabled = YES;
+        _quizPromoteThreshold = 2;
     }
     return self;
 }
@@ -164,6 +166,14 @@ static NSString *IOSDebPref(NSString *key) {
 
     NSNumber *enabled = [self readUIKey:@"enabled"];
     self.enabled = enabled ? enabled.boolValue : YES;
+
+    NSNumber *autoLearn = [self readKey:IOSDebPref(@"autoLearnLexiconEnabled")];
+    self.autoLearnLexiconEnabled = autoLearn ? autoLearn.boolValue : YES;
+
+    NSNumber *thr = [self readKey:IOSDebPref(@"quizPromoteThreshold")];
+    NSInteger tv = thr ? thr.integerValue : 2;
+    if (tv != 0 && tv != 2 && tv != 3) tv = 2;
+    self.quizPromoteThreshold = tv;
 }
 
 - (void)write:(id)value forKey:(NSString *)key {
@@ -181,6 +191,8 @@ static NSString *IOSDebPref(NSString *key) {
     [self write:@(self.confirmBeforeRun) forKey:IOSDebPref(@"confirmBeforeRun")];
     [self write:@(self.debugLogging) forKey:IOSDebPref(@"debugLogging")];
     [self write:@(self.allowDangerousTools) forKey:IOSDebPref(@"allowDangerousTools")];
+    [self write:@(self.autoLearnLexiconEnabled) forKey:IOSDebPref(@"autoLearnLexiconEnabled")];
+    [self write:@(self.quizPromoteThreshold) forKey:IOSDebPref(@"quizPromoteThreshold")];
     CFPreferencesAppSynchronize((__bridge CFStringRef)IOSDebPrefsDomain);
 }
 
