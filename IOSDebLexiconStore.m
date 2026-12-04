@@ -174,6 +174,12 @@ static NSInteger const kLexiconStoreSchemaVersion = 1;
     return clean;
 }
 
++ (BOOL)isSingleCJKMeaning:(nullable NSString *)meaning {
+    NSString *single = [self normalizeMeaning:meaning allowSingleChar:YES];
+    return (single.length == 1 &&
+            [single rangeOfString:@"^[\\u4e00-\\u9fa5]$" options:NSRegularExpressionSearch].location != NSNotFound);
+}
+
 + (NSString *)sanitizeDomainTag:(nullable NSString *)tag {
     if (![tag isKindOfClass:NSString.class]) return @"";
     NSString *trimmed = [tag stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -233,7 +239,8 @@ static NSInteger const kLexiconStoreSchemaVersion = 1;
     _loaded = YES;
 }
 
-- (void)reloadIfNeeded {
+- (BOOL)reloadIfNeeded {
+    __block BOOL didReload = NO;
     dispatch_sync(_queue, ^{
         NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:self->_storeFilePath error:nil];
         NSDate *mtime = attrs[NSFileModificationDate];
@@ -243,8 +250,10 @@ static NSInteger const kLexiconStoreSchemaVersion = 1;
             [self withFileLockReadOnly:YES block:^{
                 [self loadStateLockedFromDisk];
             }];
+            didReload = YES;
         }
     });
+    return didReload;
 }
 
 - (void)reloadForce {
@@ -723,7 +732,8 @@ static NSInteger const kLexiconStoreSchemaVersion = 1;
            newMeaning:(NSString *)rawNewMeaning
              blockOld:(BOOL)blockOld
                 error:(NSError *_Nullable *_Nullable)error {
-    NSString *cleanNew = [self.class normalizeMeaning:rawNewMeaning allowSingleChar:NO];
+    BOOL allowSingle = [self.class isSingleCJKMeaning:rawNewMeaning];
+    NSString *cleanNew = [self.class normalizeMeaning:rawNewMeaning allowSingleChar:allowSingle];
     if (!cleanNew.length) {
         if (error) *error = [NSError errorWithDomain:@"IOSDebLexiconStore" code:1 userInfo:@{NSLocalizedDescriptionKey: @"译文须保持 2~60 个有效字符（禁止空串与无效单字碎片）"}];
         return NO;
@@ -923,7 +933,8 @@ static NSInteger const kLexiconStoreSchemaVersion = 1;
                     domain:(nullable NSString *)domain
                      error:(NSError *_Nullable *_Nullable)error {
     NSString *cleanWord = [self.class normalizeEnglishWord:rawWord];
-    NSString *cleanMeaning = [self.class normalizeMeaning:rawMeaning allowSingleChar:NO];
+    BOOL allowSingle = [self.class isSingleCJKMeaning:rawMeaning];
+    NSString *cleanMeaning = [self.class normalizeMeaning:rawMeaning allowSingleChar:allowSingle];
     if (!cleanWord.length || !cleanMeaning.length) {
         if (error) *error = [NSError errorWithDomain:@"IOSDebLexiconStore" code:1 userInfo:@{NSLocalizedDescriptionKey: @"补充词条与义项须满足全局规范（译文 2~60 字符）"}];
         return NO;

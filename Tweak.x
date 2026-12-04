@@ -88,8 +88,9 @@ static void IOSDebControlCallback(CFNotificationCenterRef center, void *observer
         [[IOSDebMCPClient shared] invalidateSession];
         IOSDebLog(@"[control] configuration reloaded");
     } else if ([n isEqualToString:IOSDebLexiconUpdatedNotification]) {
-        [[IOSDebLexiconStore shared] reloadForce];
-        IOSDebLog(@"[control] dynamic lexicon reloaded (r%ld)", (long)[IOSDebLexiconStore shared].revision);
+        if ([[IOSDebLexiconStore shared] reloadIfNeeded]) {
+            IOSDebLog(@"[control] dynamic lexicon reloaded (r%ld)", (long)[IOSDebLexiconStore shared].revision);
+        }
     }
 }
 

@@ -92,6 +92,9 @@ typedef NS_ENUM(NSInteger, IOSDebQuizDirection) {
 /// 针对“看中文选英文”场景，评估中文题干与英文选项释义的语义匹配度
 - (double)scoreChinesePrompt:(NSString *)prompt againstMeanings:(NSArray<NSString *> *)meanings;
 
+/// 针对“看英文选中文”场景，评估中文选项与英文词义列表的语义匹配度
+- (double)scoreOption:(NSString *)option againstMeanings:(NSArray<NSString *> *)meanings;
+
 /// 词形还原（如 running -> run, shoes -> shoe）
 - (NSString *)lemmatizeWord:(NSString *)word;
 

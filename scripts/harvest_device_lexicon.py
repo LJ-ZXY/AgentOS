@@ -22,6 +22,7 @@ DEFAULT_DEVICE_PATHS = [
 ]
 
 ASCII_LETTER_RE = re.compile(r"[A-Za-z]")
+SINGLE_CJK_RE = re.compile(r"^[\u4e00-\u9fff]$")
 WHITESPACE_RE = re.compile(r"\s+")
 
 
@@ -40,6 +41,8 @@ def normalize_meaning(raw: Any) -> str:
     if not isinstance(raw, str):
         return ""
     s = WHITESPACE_RE.sub(" ", raw.strip())
+    if len(s) == 1 and SINGLE_CJK_RE.match(s):
+        return s
     if not (2 <= len(s) <= 60):
         return ""
     return s
@@ -100,7 +103,7 @@ class MCPClient:
             "params": {
                 "protocolVersion": "2025-06-18",
                 "capabilities": {},
-                "clientInfo": {"name": "agentos-harvest", "version": "2.1.8-beta.1"},
+                "clientInfo": {"name": "agentos-harvest", "version": "2.1.8-beta.2"},
             },
         }
         self._req_id += 1

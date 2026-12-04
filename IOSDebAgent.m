@@ -955,11 +955,12 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
     }
 
     if (_quizMode) {
-        IOSDebQuizFingerprint *fp = [[IOSDebLexicon shared] quizFingerprintOnElements:_lastElements];
+        IOSDebQuizObservation *obs = [self currentQuizObservation];
+        IOSDebQuizFingerprint *fp = obs.fingerprint;
         NSString *feedback = [IOSDebQuizState feedbackOnElements:_lastElements];
         if (!_quizPageSeen && feedback.length) {
             _quizPageSeen = YES;
-            [_quizState beginEntryRecovery:[[IOSDebLexicon shared] quizObservationOnElements:_lastElements].identityFingerprint];
+            [_quizState beginEntryRecovery:obs.identityFingerprint];
             [self observeQuiz:fp feedback:feedback];
             [self quizEvent:@"entry_recovery" fields:@{@"feedback": feedback}];
             [self pollQuiz:0 afterNext:NO completion:^{ [self stepLoop]; }];
@@ -998,7 +999,7 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
                 }
             }
         } else if (_quizPageSeen) {
-            IOSDebQuizPagePhase phase = [[IOSDebLexicon shared] quizPhaseOnElements:_lastElements];
+            IOSDebQuizPagePhase phase = obs.phase;
             if (phase == IOSDebQuizPageOther) _quizMissCount++;
             else _quizNoProgressCount++;
             [self quizEvent:@"quiz_unrecognised" fields:@{@"missCount": @(_quizMissCount), @"reason": @"答题页未识别",
@@ -1022,7 +1023,7 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
     if (_quizMode) [self syncQuizCloudSnapshot];
     NSMutableDictionary *cloudFields = [@{@"sequence": @(cloudSequence), @"reason": _fallbackReason ?: @"normal",
         @"snapshotFingerprint": _quizMode ? (_lastQuizObservation.identityFingerprint.signature ?: @"") : @"",
-        @"phase": @([[IOSDebLexicon shared] quizPhaseOnElements:_lastElements])} mutableCopy];
+        @"phase": @([self currentQuizObservation].phase)} mutableCopy];
     if (_quizMode && !_lastQuizObservation.fingerprint) {
         cloudFields[@"screenSummary"] = [self quizScreenSummary];
     }
@@ -1173,9 +1174,13 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
     NSArray *elems = dict[@"elements"];
     if (![elems isKindOfClass:[NSArray class]]) return @"";
     if (_quizMode) {
-        NSArray *filtered = [IOSDebLexicon filterElements:elems overlayDescriptors:[[IOSDebFloatingPanel shared] quizOverlayDescriptors]];
-        _overlayFilteredCount = dict[@"_quizFilteredCount"] ? [dict[@"_quizFilteredCount"] integerValue] : elems.count - filtered.count;
-        elems = filtered;
+        if (dict[@"_quizFilteredCount"]) {
+            _overlayFilteredCount = [dict[@"_quizFilteredCount"] integerValue];
+        } else {
+            NSArray *filtered = [IOSDebLexicon filterElements:elems overlayDescriptors:[[IOSDebFloatingPanel shared] quizOverlayDescriptors]];
+            _overlayFilteredCount = elems.count - filtered.count;
+            elems = filtered;
+        }
         if (dict[@"frontmost"]) { _quizFrontmost = [bundleId copy]; _quizAppName = [appName copy]; }
         _priorQuizElements = _lastElements;
         _lastQuizObservation = [[IOSDebLexicon shared] quizObservationOnElements:elems];
@@ -1569,7 +1574,9 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
         dir = @"en2zh";
         word = fp.englishWord;
         meaning = target;
-        if (fp.optionTexts.count == 4) {
+        if ([IOSDebLexiconStore isSingleCJKMeaning:target]) {
+            allSingleChar = YES;
+        } else if (fp.optionTexts.count == 4) {
             BOOL allOne = YES;
             for (NSString *opt in fp.optionTexts) {
                 NSString *normOpt = [IOSDebLexiconStore normalizeMeaning:opt allowSingleChar:YES];
@@ -1644,11 +1651,18 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
     }
 }
 
+- (IOSDebQuizObservation *)currentQuizObservation {
+    if (!_lastQuizObservation) {
+        _lastQuizObservation = [[IOSDebLexicon shared] quizObservationOnElements:_lastElements ?: @[]];
+    }
+    return _lastQuizObservation;
+}
+
 - (void)observeQuiz:(IOSDebQuizFingerprint *)fp feedback:(NSString *)feedback {
     NSString *oldID = _quizState.questionID;
     IOSDebQuizFingerprint *oldFP = _quizState.fingerprint;
     BOOL selected = [IOSDebQuizState selectedOption:_quizState.selectedOption onElements:_lastElements];
-    _lastQuizObservation = [[IOSDebLexicon shared] quizObservationOnElements:_lastElements];
+    IOSDebQuizObservation *obs = [self currentQuizObservation];
     BOOL overlap = NO;
     for (NSDictionary *current in _lastElements) {
         NSString *text = current[@"text"];
@@ -1663,8 +1677,8 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
         if (overlap) break;
     }
     BOOL continuous = _quizState.resultContinuation && (overlap ||
-        (_controlledResultScroll && _lastQuizObservation.phase == IOSDebQuizPageResult));
-    BOOL completed = [_quizState observePage:_lastQuizObservation feedback:feedback selected:selected
+        (_controlledResultScroll && obs.phase == IOSDebQuizPageResult));
+    BOOL completed = [_quizState observePage:obs feedback:feedback selected:selected
                                  frontmost:_quizFrontmost ?: @"" continuous:continuous];
     _controlledResultScroll = NO;
     _completedRounds = _quizState.completedRounds;
@@ -1792,7 +1806,8 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
         if (!self->_running || self->_runGeneration != generation) return;
         [self readQuizScreen:0 completion:^(NSDictionary *screen, NSString *error) {
             if (error) { [self finish:IOSDebAgentEndFailed message:error]; return; }
-            IOSDebQuizFingerprint *fp = [[IOSDebLexicon shared] quizFingerprintOnElements:self->_lastElements];
+            IOSDebQuizObservation *obs = [self currentQuizObservation];
+            IOSDebQuizFingerprint *fp = obs.fingerprint;
             NSString *feedback = [IOSDebQuizState feedbackOnElements:self->_lastElements];
             NSString *oldID = self->_quizState.questionID;
             [self observeQuiz:fp feedback:feedback];
@@ -1811,7 +1826,7 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
                 [self recoverQuizResultSkipRead:YES completion:completion]; return;
             }
             if (!fp && !feedback.length) {
-                IOSDebQuizPagePhase phase = [[IOSDebLexicon shared] quizPhaseOnElements:self->_lastElements];
+                IOSDebQuizPagePhase phase = obs.phase;
                 if (self->_quizState.pageRelation == IOSDebQuizPageSame && (self->_quizState.answerEvidence || self->_quizState.entryRecovery)) {
                     if (!afterNext && attempt + 1 >= 4) { [self recoverQuizResultSkipRead:YES completion:completion]; return; }
                 } else if (phase == IOSDebQuizPageOther) self->_quizMissCount++;

@@ -324,6 +324,8 @@ static NSString *IOSDebNormalizeChineseClause(NSString *text) {
     clean = [clean stringByReplacingOccurrencesOfString:@"）" withString:@")"];
     // Normalize legacy simplified-Chinese orthographic variants purely for matching.
     clean = [clean stringByReplacingOccurrencesOfString:@"帐" withString:@"账"];
+    clean = [clean stringByReplacingOccurrencesOfString:@"钮" withString:@"纽"];
+    clean = [clean stringByReplacingOccurrencesOfString:@"熔" withString:@"融"];
     clean = [clean stringByReplacingOccurrencesOfString:@"定货" withString:@"订货"];
     clean = [clean stringByReplacingOccurrencesOfString:@"定购" withString:@"订购"];
     clean = [clean stringByReplacingOccurrencesOfString:@"预定" withString:@"预订"];
@@ -332,8 +334,14 @@ static NSString *IOSDebNormalizeChineseClause(NSString *text) {
     return [clean stringByTrimmingCharactersInSet:trimSet];
 }
 
-static NSArray<NSString *> *IOSDebChineseClauses(NSString *prompt) {
-    NSString *norm = IOSDebNormalizeChineseClause(prompt ?: @"");
+static NSString *IOSDebStripTrailingParticle(NSString *s) {
+    if (s.length >= 2 && ([s hasSuffix:@"的"] || [s hasSuffix:@"地"] || [s hasSuffix:@"了"])) {
+        return [s substringToIndex:s.length - 1];
+    }
+    return s;
+}
+
+static NSArray<NSString *> *IOSDebSplitSubClauses(NSString *norm, BOOL includeNoParen) {
     if (!norm.length) return @[];
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     void (^addUnique)(NSString *) = ^(NSString *s) {
@@ -349,18 +357,28 @@ static NSArray<NSString *> *IOSDebChineseClauses(NSString *prompt) {
         parenRegex = [NSRegularExpression regularExpressionWithPattern:@"\\([^)]*\\)" options:0 error:nil];
         splitRegex = [NSRegularExpression regularExpressionWithPattern:@"[;,、/]+" options:0 error:nil];
     });
-    NSString *noParen = [parenRegex stringByReplacingMatchesInString:norm options:0 range:NSMakeRange(0, norm.length) withTemplate:@""];
-    addUnique(noParen);
+    NSString *noParen = includeNoParen
+        ? [parenRegex stringByReplacingMatchesInString:norm options:0 range:NSMakeRange(0, norm.length) withTemplate:@""]
+        : norm;
+    if (includeNoParen) addUnique(noParen);
 
-    for (NSString *base in @[norm, noParen]) {
+    for (NSString *base in (includeNoParen ? @[norm, noParen] : @[norm])) {
         NSString *spaced = [splitRegex stringByReplacingMatchesInString:base options:0 range:NSMakeRange(0, base.length) withTemplate:@"\n"];
         for (NSString *part in [spaced componentsSeparatedByString:@"\n"]) {
             addUnique(part);
-            NSString *trimmed = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (trimmed.length >= 2 && ([trimmed hasSuffix:@"的"] || [trimmed hasSuffix:@"地"] || [trimmed hasSuffix:@"了"])) {
-                addUnique([trimmed substringToIndex:trimmed.length - 1]);
-            }
         }
+    }
+    return out;
+}
+
+static NSArray<NSString *> *IOSDebChineseClauses(NSString *prompt) {
+    NSString *norm = IOSDebNormalizeChineseClause(prompt ?: @"");
+    NSArray<NSString *> *subClauses = IOSDebSplitSubClauses(norm, YES);
+    if (!subClauses.count) return @[];
+    NSMutableArray<NSString *> *out = [NSMutableArray arrayWithArray:subClauses];
+    for (NSString *part in subClauses) {
+        NSString *stripped = IOSDebStripTrailingParticle(part);
+        if (stripped.length > 0 && ![out containsObject:stripped]) [out addObject:stripped];
     }
     return out;
 }
@@ -371,6 +389,7 @@ static NSArray<NSString *> *IOSDebChineseClauses(NSString *prompt) {
     NSString *cleanOpt = IOSDebNormalizeChineseClause(option);
     if (!cleanOpt.length) return 0.0;
 
+    NSArray<NSString *> *optClauses = IOSDebSplitSubClauses(cleanOpt, YES);
     double best = 0.0;
     NSSet<NSString *> *optChars = IOSDebMeaningChars(cleanOpt);
 
@@ -379,18 +398,45 @@ static NSArray<NSString *> *IOSDebChineseClauses(NSString *prompt) {
         if (!cleanM.length) continue;
         if ([cleanOpt isEqualToString:cleanM]) return 1.0;
 
-        if (cleanM.length >= 2 && [cleanOpt containsString:cleanM]) {
-            best = MAX(best, 0.94);
-        } else if (cleanOpt.length >= 2 && [cleanM containsString:cleanOpt]) {
-            best = MAX(best, 0.90);
-        } else {
-            NSSet<NSString *> *mChars = IOSDebMeaningChars(cleanM);
-            NSMutableSet *intersection = [optChars mutableCopy];
-            [intersection intersectSet:mChars];
-            NSUInteger overlap = intersection.count;
-            if (overlap >= 2) {
-                best = MAX(best, 0.75 + MIN((double)(overlap - 2) * 0.03, 0.09));
+        NSArray<NSString *> *mClauses = IOSDebSplitSubClauses(cleanM, YES);
+        for (NSString *oc in optClauses) {
+            for (NSString *mc in mClauses) {
+                if ([oc isEqualToString:mc]) {
+                    return 1.0;
+                }
             }
+        }
+
+        // Particle-stripped (的/地/了) match: handles cases like "好地" <-> "好",
+        // while keeping score below 1.0 so exact unstripped hits (e.g. "免费的") cleanly outrank distractors (e.g. "允许" vs "允许的").
+        for (NSString *oc in optClauses) {
+            NSString *soc = IOSDebStripTrailingParticle(oc);
+            for (NSString *mc in mClauses) {
+                NSString *smc = IOSDebStripTrailingParticle(mc);
+                if (soc.length > 0 && [soc isEqualToString:smc] && (![oc isEqualToString:soc] || ![mc isEqualToString:smc])) {
+                    best = MAX(best, 0.845);
+                }
+            }
+        }
+
+        for (NSString *oc in optClauses) {
+            for (NSString *mc in mClauses) {
+                if (mc.length >= 2 && [oc containsString:mc]) {
+                    double ratio = (double)mc.length / (double)MAX((NSUInteger)1, oc.length);
+                    best = MAX(best, 0.80 + 0.06 * MIN(1.0, ratio));
+                } else if (oc.length >= 2 && [mc containsString:oc]) {
+                    double ratio = (double)oc.length / (double)MAX((NSUInteger)1, mc.length);
+                    best = MAX(best, 0.78 + 0.06 * MIN(1.0, ratio));
+                }
+            }
+        }
+
+        NSSet<NSString *> *mChars = IOSDebMeaningChars(cleanM);
+        NSMutableSet *intersection = [optChars mutableCopy];
+        [intersection intersectSet:mChars];
+        NSUInteger overlap = intersection.count;
+        if (overlap >= 2) {
+            best = MAX(best, 0.75 + MIN((double)(overlap - 2) * 0.03, 0.09));
         }
     }
     return best;

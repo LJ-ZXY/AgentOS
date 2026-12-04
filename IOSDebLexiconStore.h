@@ -28,6 +28,7 @@ typedef NS_ENUM(NSInteger, IOSDebLexiconLearnOutcome) {
 /// Global canonical normalization helpers shared across M2 / M3 / M4 / M5.
 + (NSString *)normalizeEnglishWord:(nullable NSString *)word;
 + (NSString *)normalizeMeaning:(nullable NSString *)meaning allowSingleChar:(BOOL)allowSingleChar;
++ (BOOL)isSingleCJKMeaning:(nullable NSString *)meaning;
 + (NSString *)sanitizeDomainTag:(nullable NSString *)tag;
 + (NSString *)uniqueKeyForWord:(NSString *)word
                      direction:(NSString *)direction
@@ -39,7 +40,7 @@ typedef NS_ENUM(NSInteger, IOSDebLexiconLearnOutcome) {
 @property (nonatomic, assign, readonly) NSUInteger baseWordCount;
 @property (nonatomic, assign, readonly) BOOL lastWriteFailed;
 
-- (void)reloadIfNeeded;
+- (BOOL)reloadIfNeeded;
 - (void)reloadForce;
 
 /// Inject already-parsed base lexicon words from IOSDebLexicon in SpringBoard to avoid double parsing.
