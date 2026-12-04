@@ -100,7 +100,7 @@ class MCPClient:
             "params": {
                 "protocolVersion": "2025-06-18",
                 "capabilities": {},
-                "clientInfo": {"name": "agentos-harvest", "version": "2.1.7"},
+                "clientInfo": {"name": "agentos-harvest", "version": "2.1.8-beta.1"},
             },
         }
         self._req_id += 1

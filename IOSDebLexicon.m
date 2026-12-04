@@ -544,26 +544,51 @@ static NSString *IOSDebQuizTrim(NSString *text) {
     return filtered;
 }
 
-static NSSet *IOSDebIgnoredQuizTexts(void) {
-    static NSSet *ignoredTexts;
+static NSSet *IOSDebRegionChromeLabels(void) {
+    static NSSet *regionLabels;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        ignoredTexts = [NSSet setWithObjects:
+        regionLabels = [NSSet setWithObjects:
             @"返回", @"更多", @"关闭", @"重置", @"星标", @"设置", @"取消", @"完成", @"确定",
             @"上一题", @"下一题", @"◀ 上一题", @"下一题 ▶", @"学习", @"自测", @"打卡", @"我的",
             @"日常词汇", @"练习词库", @"今日学习", @"单词斩", @"语法", @"跟读", @"AI对练",
-            @"正确", @"错误", @"回答正确", @"回答错误", @"你的选择", @"英语学习",
+            @"正确", @"错误", @"英语学习", @"错题",
             @"提交", @"立即提交", @"交卷", @"提交答案", @"确认提交", @"提交试卷",
             @"选择题", @"单选题", @"多选题", @"判断题", @"填空题",
             @"太棒了", @"恭喜", @"继续", @"跳过", @"提示", nil];
     });
-    return ignoredTexts;
+    return regionLabels;
+}
+
+static BOOL IOSDebIsExplicitSubmitPhrase(NSString *t) {
+    return [@[@"立即提交", @"提交答案", @"确认提交", @"提交试卷"] containsObject:t];
+}
+
+static CGRect IOSDebRectFromDict(NSDictionary *r) {
+    if (![r isKindOfClass:[NSDictionary class]]) return CGRectZero;
+    return CGRectMake([r[@"x"] doubleValue], [r[@"y"] doubleValue],
+                      [r[@"width"] doubleValue], [r[@"height"] doubleValue]);
+}
+
+static BOOL IOSDebIsFooterSubmitElement(NSString *t, CGRect rect, BOOL hasPrevRow, double prevRowCy) {
+    if (![t isKindOfClass:NSString.class]) return NO;
+    t = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (IOSDebIsExplicitSubmitPhrase(t)) return YES;
+    if (![t isEqualToString:@"提交"] && ![t isEqualToString:@"交卷"]) return NO;
+    double cy = CGRectGetMidY(rect);
+    double ry = CGRectGetMinY(rect);
+    double rw = CGRectGetWidth(rect);
+    double rh = CGRectGetHeight(rect);
+    if (hasPrevRow && fabs(cy - prevRowCy) <= 28.0) return YES;
+    if (cy >= 605.0 && (rw >= 50.0 || rh >= 28.0 || !hasPrevRow)) return YES;
+    if (ry >= 450.0 && (rh >= 34.0 || rw >= 120.0)) return YES;
+    return NO;
 }
 
 + (BOOL)isSubmitButtonText:(NSString *)text {
     if (![text isKindOfClass:NSString.class]) return NO;
     NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return [@[@"提交", @"立即提交", @"交卷", @"提交答案", @"确认提交", @"提交试卷"] containsObject:t];
+    return IOSDebIsExplicitSubmitPhrase(t) || [t isEqualToString:@"提交"] || [t isEqualToString:@"交卷"];
 }
 
 + (BOOL)parseExamProgressText:(NSString *)text index:(NSInteger *)outIdx total:(NSInteger *)outTotal {
@@ -581,29 +606,45 @@ static NSSet *IOSDebIgnoredQuizTexts(void) {
     return YES;
 }
 
+/// Unambiguous structural chrome only: never deletes short vocabulary meanings like "关闭", "返回", "更多", "提交", "正确", "错误".
 + (BOOL)isQuizChromeText:(NSString *)text {
     if (![text isKindOfClass:NSString.class]) return NO;
     NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (t.length == 0) return YES;
-    if ([IOSDebLexicon isNextButtonText:t] || [IOSDebLexicon isSubmitButtonText:t]) return YES;
+    if ([IOSDebLexicon isNextButtonText:t] || IOSDebIsExplicitSubmitPhrase(t)) return YES;
     if ([t containsString:@"上一题"] || [t containsString:@"距截止"] || [t containsString:@"自动提交"] ||
         [t containsString:@"未答题目"] || [t containsString:@"剩余时间"] || [t containsString:@"剩余答题时间"] ||
         [t containsString:@"正确答案"] || [t containsString:@"记忆解析"] || [t containsString:@"词根拆解"] ||
-        [t containsString:@"你的选择"] || [t containsString:@"已学"] || [t containsString:@"/ 30"] || [t containsString:@"/ 10"]) {
+        [t containsString:@"你的选择"] || [t containsString:@"回答正确"] || [t containsString:@"回答错误"] ||
+        [t isEqualToString:@"答对了"] || [t isEqualToString:@"答错了"]) {
+        return YES;
+    }
+    if ([t rangeOfString:@"^已学(?:\\s*[0-9]+\\s*/\\s*[0-9]+)?\\s*$" options:NSRegularExpressionSearch].location != NSNotFound ||
+        [t containsString:@"已学 "] || [t containsString:@"/ 30"] || [t containsString:@"/ 10"]) {
         return YES;
     }
     if ([IOSDebLexicon parseExamProgressText:t index:NULL total:NULL]) return YES;
-    if ([t rangeOfString:@"^[^\\u4e00-\\u9fa5A-Za-z0-9]*(?:选择题|单选题|多选题|判断题|填空题)\\s*$" options:NSRegularExpressionSearch].location != NSNotFound) {
+    if ([t rangeOfString:@"^[^\\u4e00-\\u9fa5A-Za-z0-9]+(?:选择题|单选题|多选题|判断题|填空题)\\s*$" options:NSRegularExpressionSearch].location != NSNotFound) {
         return YES;
     }
-    if ([t isEqualToString:@"英语学习"] || [t isEqualToString:@"返回"] || [t isEqualToString:@"更多"] ||
-        [t isEqualToString:@"关闭"] || [t isEqualToString:@"日常词汇"] || [t isEqualToString:@"练习词库"]) {
-        return YES;
-    }
-    if ([IOSDebIgnoredQuizTexts() containsObject:t] &&
-        [t rangeOfString:@"[\\u4e00-\\u9fa5]" options:NSRegularExpressionSearch].location == NSNotFound) {
-        return YES;
-    }
+    return NO;
+}
+
+/// Position-aware chrome filter: ambiguous UI navigation/deck/footer labels ("关闭", "返回", "更多", "提交", "英语学习", "日常词汇", ...)
+/// are ONLY skipped in top header / corner / bottom footer regions, preserving genuine options & prompts in the quiz body.
++ (BOOL)isQuizChromeText:(NSString *)text inRect:(CGRect)rect {
+    if ([self isQuizChromeText:text]) return YES;
+    if (![text isKindOfClass:NSString.class]) return NO;
+    NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (CGRectIsEmpty(rect)) return NO;
+    double cy = CGRectGetMidY(rect);
+    if (cy <= 90.0) return YES;
+    if (IOSDebIsFooterSubmitElement(t, rect, NO, 0.0)) return YES;
+    if (![IOSDebRegionChromeLabels() containsObject:t]) return NO;
+    if (cy <= 155.0 || cy >= 720.0) return YES;
+    double rx = CGRectGetMinX(rect);
+    double rw = CGRectGetWidth(rect);
+    if (cy <= 185.0 && (rx + rw <= 95.0 || rx >= 285.0)) return YES;
     return NO;
 }
 
@@ -831,7 +872,26 @@ static NSArray<NSDictionary *> * _Nullable IOSDebSelectBestAligned4OptionSlice(
     NSMutableArray<NSDictionary *> *optionElements = [NSMutableArray array];
     double answerEnd = DBL_MAX;
     double targetEnd = DBL_MAX;
+    double footerTop = DBL_MAX;
     BOOL explicitFeedback = NO, resultPage = NO;
+    BOOL hasPrevRow = NO;
+    double prevRowCy = 0.0;
+
+    // Pre-pass: locate bottom navigation row (上一题 / 下一题) so ambiguous buttons like "提交"
+    // are recognized by footer geometry rather than colliding with option texts in the answer area.
+    for (NSDictionary *el in elements) {
+        if (![el isKindOfClass:[NSDictionary class]]) continue;
+        NSString *text = el[@"text"];
+        if (![text isKindOfClass:NSString.class]) continue;
+        NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        CGRect er = IOSDebRectFromDict(el[@"rect"]);
+        if (CGRectIsEmpty(er)) continue;
+        if (CGRectGetMinY(er) > 100.0 && ([IOSDebLexicon isNextButtonText:t] || [t containsString:@"上一题"])) {
+            hasPrevRow = YES;
+            prevRowCy = CGRectGetMidY(er);
+            footerTop = MIN(footerTop, CGRectGetMinY(er) - 8.0);
+        }
+    }
 
     // Result and explanation content never creates a new question fingerprint.
     for (NSDictionary *el in elements) {
@@ -840,6 +900,8 @@ static NSArray<NSDictionary *> * _Nullable IOSDebSelectBestAligned4OptionSlice(
         if (![text isKindOfClass:NSString.class]) continue;
         NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         NSDictionary *r = el[@"rect"];
+        CGRect er = IOSDebRectFromDict(r);
+        double erCy = CGRectGetMidY(er);
 
         NSInteger qIdx = 0, qTotal = 0;
         if ([IOSDebLexicon parseExamProgressText:t index:&qIdx total:&qTotal]) {
@@ -847,8 +909,12 @@ static NSArray<NSDictionary *> * _Nullable IOSDebSelectBestAligned4OptionSlice(
             questionIndex = qIdx;
             questionTotal = qTotal;
         }
-        if ([t containsString:@"选择题"] || [t containsString:@"单选题"] || [t containsString:@"距截止"] ||
-            [t containsString:@"自动提交"] || [t containsString:@"未答题目"] || [IOSDebLexicon isSubmitButtonText:t]) {
+        BOOL isExamHeaderTag = (([t containsString:@"选择题"] || [t containsString:@"单选题"]) &&
+                                (!r || erCy <= 215.0 ||
+                                 [t rangeOfString:@"^[^\\u4e00-\\u9fa5A-Za-z0-9]+" options:NSRegularExpressionSearch].location != NSNotFound));
+        if (isExamHeaderTag || [t containsString:@"距截止"] ||
+            [t containsString:@"自动提交"] || [t containsString:@"未答题目"] ||
+            IOSDebIsFooterSubmitElement(t, er, hasPrevRow, prevRowCy)) {
             examMode = YES;
         }
         if ([t containsString:@"回答正确"] || [t containsString:@"回答错误"] ||
@@ -862,9 +928,11 @@ static NSArray<NSDictionary *> * _Nullable IOSDebSelectBestAligned4OptionSlice(
             resultPage = YES;
             if (r) targetEnd = MIN(targetEnd, [r[@"y"] doubleValue]);
         }
-        if ([IOSDebLexicon isNextButtonText:t] || [t containsString:@"上一题"] || [IOSDebLexicon isSubmitButtonText:t]) {
+        if ([IOSDebLexicon isNextButtonText:t] || [t containsString:@"上一题"] ||
+            IOSDebIsFooterSubmitElement(t, er, hasPrevRow, prevRowCy)) {
             if (r && [r[@"y"] doubleValue] > 100.0) {
                 targetEnd = MIN(targetEnd, [r[@"y"] doubleValue]);
+                footerTop = MIN(footerTop, [r[@"y"] doubleValue] - 8.0);
             }
         }
     }
@@ -887,14 +955,18 @@ static NSArray<NSDictionary *> * _Nullable IOSDebSelectBestAligned4OptionSlice(
             continue;
         }
 
-        if ([IOSDebLexicon isQuizChromeText:cleanTrim]) continue;
-
         NSDictionary *r = el[@"rect"];
         if (!r) continue;
         double rx = [r[@"x"] doubleValue], ry = [r[@"y"] doubleValue];
         double rw = [r[@"width"] doubleValue], rh = [r[@"height"] doubleValue];
         double cy = ry + rh / 2.0;
         if (cy <= 90.0) continue;
+        CGRect elRect = CGRectMake(rx, ry, rw, rh);
+        if ([IOSDebLexicon isQuizChromeText:cleanTrim inRect:elRect] ||
+            IOSDebIsFooterSubmitElement(cleanTrim, elRect, hasPrevRow, prevRowCy) ||
+            (cy >= footerTop && [IOSDebRegionChromeLabels() containsObject:cleanTrim])) {
+            continue;
+        }
         // Skip underlying host-app container chrome leaked into AX tree (e.g. WeChat chat-list rows or bottom tab bar).
         if ((rx <= 2.0 && rw >= 360.0 && rh >= 48.0) || (ry >= 740.0 && rh >= 70.0)) continue;
         if ([cleanTrim containsString:@"条未读"] || [cleanTrim containsString:@"http://"] || [cleanTrim containsString:@"https://"]) continue;
@@ -985,7 +1057,7 @@ static NSArray<NSDictionary *> * _Nullable IOSDebSelectBestAligned4OptionSlice(
             NSDictionary *r = el[@"rect"];
             if (r && ([IOSDebLexicon isNextButtonText:text] ||
                       ([text isKindOfClass:NSString.class] && [text containsString:@"上一题"]) ||
-                      [IOSDebLexicon isSubmitButtonText:text])) {
+                      IOSDebIsFooterSubmitElement(text, IOSDebRectFromDict(r), hasPrevRow, prevRowCy))) {
                 if ([r[@"y"] doubleValue] >= promptBottom) optEnd = MIN(optEnd, [r[@"y"] doubleValue]);
             }
         }

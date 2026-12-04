@@ -73,6 +73,7 @@ typedef NS_ENUM(NSInteger, IOSDebQuizDirection) {
 + (instancetype)shared;
 + (BOOL)isNextButtonText:(NSString *)text;
 + (BOOL)isQuizChromeText:(NSString *)text;
++ (BOOL)isQuizChromeText:(NSString *)text inRect:(CGRect)rect;
 + (nullable NSString *)extractChinesePromptCue:(NSString *)text;
 + (NSArray<NSDictionary *> *)filterElements:(NSArray<NSDictionary *> *)elements
                        overlayDescriptors:(NSArray<NSDictionary *> *)descriptors;

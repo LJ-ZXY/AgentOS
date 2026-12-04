@@ -1531,7 +1531,9 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
             if (![text isKindOfClass:NSString.class] || !text.length || ![r isKindOfClass:NSDictionary.class]) continue;
             double cy = [r[@"y"] doubleValue] + [r[@"height"] doubleValue] / 2.0;
             if (cy <= 90.0 || cy >= 650.0) continue;
-            if ([IOSDebLexicon isQuizChromeText:text]) continue;
+            CGRect rect = CGRectMake([r[@"x"] doubleValue], [r[@"y"] doubleValue],
+                                     [r[@"width"] doubleValue], [r[@"height"] doubleValue]);
+            if ([IOSDebLexicon isQuizChromeText:text inRect:rect]) continue;
             NSString *clipped = text.length > 60 ? [text substringToIndex:60] : text;
             if ([texts containsObject:clipped] || [texts containsObject:text]) continue;
             [texts addObject:clipped];
@@ -1650,8 +1652,11 @@ autoLearnEnabled:(BOOL)autoLearnEnabled
     BOOL overlap = NO;
     for (NSDictionary *current in _lastElements) {
         NSString *text = current[@"text"];
-        if (![text isKindOfClass:NSString.class] || text.length < 3 || [IOSDebLexicon isNextButtonText:text] || [text containsString:@"上一题"] ||
-            [text isEqual:@"英语学习"] || [current[@"rect"][@"y"] doubleValue] <= 100) continue;
+        NSDictionary *cr = current[@"rect"];
+        if (![text isKindOfClass:NSString.class] || text.length < 3 || ![cr isKindOfClass:NSDictionary.class] ||
+            [IOSDebLexicon isNextButtonText:text] || [text containsString:@"上一题"] ||
+            [cr[@"y"] doubleValue] <= 100 ||
+            [IOSDebLexicon isQuizChromeText:text inRect:CGRectMake([cr[@"x"] doubleValue], [cr[@"y"] doubleValue], [cr[@"width"] doubleValue], [cr[@"height"] doubleValue])]) continue;
         for (NSDictionary *prior in _priorQuizElements) {
             if ([prior[@"text"] isEqual:text]) { overlap = YES; break; }
         }
